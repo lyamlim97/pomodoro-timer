@@ -1,3 +1,6 @@
+from datetime import date
+from typing import Literal
+
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QFont
 from PySide6.QtWidgets import (
@@ -12,7 +15,44 @@ from PySide6.QtWidgets import (
 from pomodoro.core.phases import Phase
 from pomodoro.services.timer_service import TimerService
 from pomodoro.ui.progress_ring import ProgressRing
-from pomodoro.ui.theme import PHASE_COLORS, primary_button_style
+from pomodoro.ui.theme import DUE_TODAY, MUTED, OVERDUE, PHASE_COLORS, primary_button_style
+
+DueStatus = Literal["overdue", "today"] | None
+DUE_COLORS = {"overdue": OVERDUE, "today": DUE_TODAY}
+
+
+def format_due(due: str) -> str:
+    """'2026-12-05' -> '5 Dec'; anything unparseable is shown as it is."""
+    try:
+        day = date.fromisoformat(due)
+    except ValueError:
+        return due
+    return f"{day.day} {day:%b}"
+
+
+def due_status(due: str | None, today: date | None = None) -> DueStatus:
+    if not due:
+        return None
+    try:
+        day = date.fromisoformat(due)
+    except ValueError:
+        return None
+    today = today or date.today()
+    if day < today:
+        return "overdue"
+    return "today" if day == today else None
+
+
+def due_text(due: str | None, today: date | None = None) -> str:
+    """'Overdue · 1 Dec', 'Due today' or 'Due 5 Dec'; empty without a due date."""
+    if not due:
+        return ""
+    status = due_status(due, today)
+    if status == "overdue":
+        return f"Overdue · {format_due(due)}"
+    if status == "today":
+        return "Due today"
+    return f"Due {format_due(due)}"
 
 
 class TimerView(QWidget):
@@ -30,6 +70,10 @@ class TimerView(QWidget):
         name_font.setPointSize(13)
         name_font.setWeight(QFont.Weight.DemiBold)
         self._name_label.setFont(name_font)
+
+        self._due_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
+        self._due_label.setObjectName("dueLabel")
+        self._due_label.setVisible(False)
 
         self._phase_label = QLabel(alignment=Qt.AlignmentFlag.AlignCenter)
         self._phase_label.setObjectName("phaseLabel")
@@ -49,6 +93,7 @@ class TimerView(QWidget):
         card_layout.setContentsMargins(24, 20, 24, 20)
         card_layout.setSpacing(12)
         card_layout.addWidget(self._name_label)
+        card_layout.addWidget(self._due_label)
         card_layout.addWidget(self._phase_label)
         card_layout.addWidget(self._ring, stretch=1)
         card_layout.addWidget(self._cycle_label)
@@ -103,6 +148,12 @@ class TimerView(QWidget):
     def set_name(self, name: str) -> None:
         self._name_label.setText(name)
         self._name_label.setVisible(bool(name))
+
+    def set_due(self, due: str | None) -> None:
+        self._due_label.setText(due_text(due))
+        self._due_label.setVisible(bool(due))
+        color = DUE_COLORS.get(due_status(due), MUTED)
+        self._due_label.setStyleSheet(f"color: {color};")
 
     def _on_tick(self, remaining_s: int) -> None:
         self._ring.set_state(remaining_s, self._timer.duration)

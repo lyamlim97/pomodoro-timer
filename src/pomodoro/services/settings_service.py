@@ -3,16 +3,27 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings
 
-from pomodoro.core.settings import AppSettings, SoundSettings, TimerSettings
+from pomodoro.core.settings import AppSettings, GoogleSettings, SoundSettings, TimerSettings
 
 ORGANIZATION = "PomodoroTimer"
 APPLICATION = "settings"
 TIMERS_ARRAY = "timers"
 SELECTED_KEY = "selected_timer"
+SHOW_DONE_KEY = "show_done_timers"
 SOUND_KEYS = {"enabled": "sound_enabled", "volume": "volume"}
+GOOGLE_KEYS = {
+    "sync_interval_min": "google_sync_interval_min",
+    "show_completed": "google_show_completed",
+}
 # Single-timer files written before multiple timers existed keep these at the top level.
-LEGACY_TIMER_KEYS = tuple(
-    f.name for f in fields(TimerSettings) if f.name not in ("id", "name", "group")
+LEGACY_TIMER_KEYS = (
+    "work_min",
+    "short_break_min",
+    "long_break_min",
+    "sessions_before_long_break",
+    "auto_start_breaks",
+    "auto_start_work",
+    "alarm_sound",
 )
 
 
@@ -43,7 +54,13 @@ class SettingsService:
         selected: str | None = str(self._qsettings.value(SELECTED_KEY, ""))
         if selected not in {t.id for t in timers}:
             selected = timers[0].id if timers else None
-        return AppSettings(timers=tuple(timers), selected_id=selected, sound=self._load_sound())
+        return AppSettings(
+            timers=tuple(timers),
+            selected_id=selected,
+            show_done=bool(_coerce(self._qsettings.value(SHOW_DONE_KEY, False), False)),
+            sound=self._load_sound(),
+            google=self._load_google(),
+        )
 
     def save(self, settings: AppSettings) -> None:
         for key in LEGACY_TIMER_KEYS:
@@ -58,8 +75,11 @@ class SettingsService:
         self._qsettings.endArray()
         self._qsettings.setValue(f"{TIMERS_ARRAY}/size", len(settings.timers))
         self._qsettings.setValue(SELECTED_KEY, settings.selected_id or "")
+        self._qsettings.setValue(SHOW_DONE_KEY, settings.show_done)
         for attr, key in SOUND_KEYS.items():
             self._qsettings.setValue(key, getattr(settings.sound, attr))
+        for attr, key in GOOGLE_KEYS.items():
+            self._qsettings.setValue(key, getattr(settings.google, attr))
         self._qsettings.sync()
 
     def _load_timers(self) -> list[TimerSettings]:
@@ -97,6 +117,16 @@ class SettingsService:
             for attr, key in SOUND_KEYS.items()
         }
         return SoundSettings(**values).clamped()
+
+    def _load_google(self) -> GoogleSettings:
+        defaults = GoogleSettings()
+        values = {
+            attr: _coerce(
+                self._qsettings.value(key, getattr(defaults, attr)), getattr(defaults, attr)
+            )
+            for attr, key in GOOGLE_KEYS.items()
+        }
+        return GoogleSettings(**values).clamped()
 
 
 def _coerce(raw: object, default: int | bool | str) -> int | bool | str:

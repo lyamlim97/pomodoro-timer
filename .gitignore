@@ -5,3 +5,6 @@ __pycache__/
 .ruff_cache/
 build/
 dist/
+
+# Google OAuth client (keep out of the public repo)
+src/pomodoro/resources/google_client_secret.json

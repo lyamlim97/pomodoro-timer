@@ -9,6 +9,9 @@ MUTED = "#8a90a2"
 TRACK = "#2c3142"
 BUTTON = "#2a2f3e"
 BUTTON_HOVER = "#353b4d"
+OVERDUE = "#ff6b6b"
+DUE_TODAY = "#f5b544"
+DONE = "#3ecf8e"
 
 PHASE_COLORS = {
     Phase.WORK: QColor("#ff6b5e"),
@@ -30,7 +33,7 @@ QFrame#card {{
 QLabel {{
     background: transparent;
 }}
-QLabel#phaseLabel, QLabel#cycleLabel, QLabel#emptyLabel {{
+QLabel#phaseLabel, QLabel#cycleLabel, QLabel#emptyLabel, QLabel#dueLabel {{
     color: {MUTED};
 }}
 QPushButton {{
@@ -49,7 +52,7 @@ QPushButton#iconButton {{
     font-size: 16px;
     padding: 8px 12px;
 }}
-QSpinBox, QComboBox, QLineEdit {{
+QSpinBox, QComboBox, QLineEdit, QDateEdit {{
     background-color: {CARD};
     border: 1px solid {TRACK};
     border-radius: 6px;
@@ -81,6 +84,20 @@ QTreeWidget#timerList::item:hover:!selected {{
 QTreeWidget#timerList::branch, QTreeWidget#timerList::branch:selected {{
     background: transparent;
 }}
+QTreeWidget#timerList::indicator {{
+    width: 14px;
+    height: 14px;
+    border: 2px solid {MUTED};
+    border-radius: 9px;
+    margin-right: 6px;
+}}
+QTreeWidget#timerList::indicator:hover {{
+    border-color: {DONE};
+}}
+QTreeWidget#timerList::indicator:checked {{
+    background-color: {DONE};
+    border-color: {DONE};
+}}
 QMenu {{
     background-color: {CARD};
     color: {FOREGROUND};
@@ -107,6 +124,58 @@ QMenu::separator {{
 QPushButton#sidebarButton {{
     padding: 6px 10px;
     border-radius: 14px;
+}}
+QDateEdit:disabled {{
+    color: {MUTED};
+}}
+QCalendarWidget QWidget {{
+    background-color: {CARD};
+    alternate-background-color: {CARD};
+}}
+QLabel#sectionLabel {{
+    color: {MUTED};
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 1px;
+}}
+QPushButton#sectionButton {{
+    font-family: "Segoe UI Symbol", "DejaVu Sans", sans-serif;
+    font-size: 12px;
+    padding: 2px 10px;
+    min-height: 0px;
+    border-radius: 10px;
+}}
+QPushButton#sectionButton:checked {{
+    background-color: {TRACK};
+    color: {DONE};
+}}
+QSplitter::handle {{
+    background: transparent;
+}}
+QSplitter::handle:vertical {{
+    height: 12px;
+}}
+QSplitter::handle:horizontal {{
+    width: 16px;
+}}
+QSplitter::handle:hover {{
+    background-color: {BUTTON};
+    border-radius: 4px;
+}}
+QScrollBar:vertical {{
+    background: transparent;
+    width: 8px;
+    margin: 8px 2px 8px 0;
+}}
+QScrollBar::handle:vertical {{
+    background-color: {TRACK};
+    border-radius: 3px;
+    min-height: 24px;
+}}
+QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
+QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
+    height: 0;
+    background: transparent;
 }}
 QGroupBox {{
     border: 1px solid {TRACK};

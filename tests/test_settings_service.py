@@ -1,7 +1,7 @@
 import pytest
 
 from pomodoro.core.phases import Durations
-from pomodoro.core.settings import AppSettings, SoundSettings, TimerSettings
+from pomodoro.core.settings import AppSettings, GoogleSettings, SoundSettings, TimerSettings
 from pomodoro.services.settings_service import SettingsService
 
 
@@ -137,3 +137,33 @@ def test_all_invalid_timers_load_as_no_timers(ini_path):
     loaded = SettingsService(ini_path).load()
     assert loaded.timers == ()
     assert loaded.selected_id is None
+
+
+def test_round_trip_google_timer_and_settings(ini_path):
+    google = TimerSettings(
+        id="g",
+        name="Report",
+        google_task_id="t1",
+        google_list_id="L1",
+        google_list_title="Work",
+        due="2026-12-05",
+        work_min=45,
+    )
+    settings = AppSettings(
+        timers=(TimerSettings(id="a", done=True), google),
+        selected_id="g",
+        show_done=True,
+        google=GoogleSettings(sync_interval_min=30, show_completed=True),
+    )
+    loaded = _round_trip(ini_path, settings)
+    assert loaded.timers == settings.timers
+    assert loaded.timers[0].google_task_id is None
+    assert loaded.timers[0].done
+    assert loaded.show_done
+    assert loaded.google == GoogleSettings(sync_interval_min=30, show_completed=True)
+
+
+def test_google_settings_default_and_clamped(ini_path):
+    assert SettingsService(ini_path).load().google == GoogleSettings()
+    ini_path.write_text("[General]\ngoogle_sync_interval_min=9999\n")
+    assert SettingsService(ini_path).load().google.sync_interval_min == 240
