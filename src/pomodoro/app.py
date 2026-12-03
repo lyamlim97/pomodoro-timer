@@ -246,8 +246,19 @@ def run() -> int:
             window.show_status(f"Marked “{name}” done. Turn on ✓ under My timers to undo.")
 
     def delete_timer(timer_id: str) -> None:
-        if manager.remove(timer_id):
+        settings = manager.settings(timer_id)
+        if settings.is_google:  # the timer goes once Google has deleted the task
+            google.delete_task(timer_id, settings.google_list_id or "", settings.google_task_id)
+        elif manager.remove(timer_id):
             save()
+
+    def on_task_deleted(timer_id: str) -> None:
+        if timer_id not in manager.ids():
+            return
+        name = manager.settings(timer_id).name
+        manager.remove(timer_id)
+        save()
+        window.show_status(f"Deleted “{name}” from Google Tasks.")
 
     def move_to_group(timer_id: str, group: str) -> None:
         manager.set_group(timer_id, group or None)
@@ -264,6 +275,7 @@ def run() -> int:
     window.ungroup_requested.connect(lambda group: rename_group(group, None))
     window.duplicate_requested.connect(lambda timer_id: add_timer(manager.settings(timer_id)))
     window.delete_requested.connect(delete_timer)
+    google.deleted.connect(on_task_deleted)
     window.done_changed.connect(set_done)
     window.show_done_changed.connect(lambda _show: save())
     window.edit_requested.connect(edit_timer)

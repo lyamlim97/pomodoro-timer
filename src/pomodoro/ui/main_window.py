@@ -591,9 +591,8 @@ class MainWindow(QMainWindow):
         timer_id = self._selected_id
         is_google = timer_id is not None and self._manager.settings(timer_id).is_google
         self._edit_button.setEnabled(timer_id is not None)
-        # Google owns a task's existence: it is completed from the context menu, not copied.
-        for button in (self._duplicate_button, self._delete_button):
-            button.setEnabled(timer_id is not None and not is_google)
+        self._delete_button.setEnabled(timer_id is not None)
+        self._duplicate_button.setEnabled(timer_id is not None and not is_google)  # one per task
         if timer_id is None:
             self._view.set_timer(None)
             self._stack.setCurrentWidget(self._empty)
@@ -638,6 +637,8 @@ class MainWindow(QMainWindow):
         self.select(timer_id)
         menu.addAction("Edit…", lambda: self.edit_requested.emit(timer_id))
         menu.addAction("Mark complete", lambda: self.complete_requested.emit(timer_id))
+        menu.addSeparator()
+        menu.addAction("Delete…", self._on_delete_clicked)
 
     def _add_google_view_actions(self, menu: QMenu) -> None:
         menu.addSeparator()
@@ -703,9 +704,17 @@ class MainWindow(QMainWindow):
 
     def _on_delete_clicked(self) -> None:
         timer_id = self._selected_id
-        if timer_id is not None and self._confirm_delete(self._manager.settings(timer_id).name):
+        if timer_id is not None and self._confirm_delete(self._manager.settings(timer_id)):
             self.delete_requested.emit(timer_id)
 
-    def _confirm_delete(self, name: str) -> bool:
-        answer = QMessageBox.question(self, "Delete timer", f'Delete the timer "{name}"?')
+    def _confirm_delete(self, settings: TimerSettings) -> bool:
+        if settings.is_google:
+            title = "Delete task"
+            text = (
+                f"Delete the task “{settings.name}” from Google Tasks? "
+                "This also deletes it in Google."
+            )
+        else:
+            title, text = "Delete timer", f'Delete the timer "{settings.name}"?'
+        answer = QMessageBox.question(self, title, text)
         return answer == QMessageBox.StandardButton.Yes

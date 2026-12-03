@@ -84,6 +84,9 @@ class GoogleTasksClient:
             tasklist=list_id, task=task_id, body={"status": "completed"}
         ).execute()
 
+    def delete(self, list_id: str, task_id: str) -> None:
+        self._service().tasks().delete(tasklist=list_id, task=task_id).execute()
+
     def reopen(self, task_list: RemoteList, task_id: str) -> RemoteTask:
         """Mark a completed task as not done again."""
         item = (

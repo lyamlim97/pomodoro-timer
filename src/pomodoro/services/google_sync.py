@@ -17,6 +17,7 @@ class TasksClient(Protocol):
     def fetch(self, completed_since: datetime | None = None) -> SyncResult: ...
     def complete(self, list_id: str, task_id: str) -> None: ...
     def reopen(self, task_list: RemoteList, task_id: str) -> RemoteTask: ...
+    def delete(self, list_id: str, task_id: str) -> None: ...
     def create(self, task_list: RemoteList, title: str, due: str | None) -> RemoteTask: ...
     def update(
         self, list_id: str, task_id: str, title: str, due: str | None, new_list: RemoteList
@@ -49,6 +50,7 @@ class GoogleSync(QObject):
 
     synced = Signal(object)  # SyncResult
     completed = Signal(str)  # timer id
+    deleted = Signal(str)  # timer id
     task_created = Signal(object)  # RemoteTask
     task_updated = Signal(str, object)  # timer id, RemoteTask
     task_reopened = Signal(object)  # RemoteTask, open again
@@ -129,6 +131,13 @@ class GoogleSync(QObject):
         self._run(
             lambda: self._client.complete(list_id, task_id),
             lambda _result: self.completed.emit(timer_id),
+            self.failed.emit,
+        )
+
+    def delete_task(self, timer_id: str, list_id: str, task_id: str) -> None:
+        self._run(
+            lambda: self._client.delete(list_id, task_id),
+            lambda _result: self.deleted.emit(timer_id),
             self.failed.emit,
         )
 

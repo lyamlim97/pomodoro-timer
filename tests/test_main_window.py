@@ -4,7 +4,7 @@ from datetime import date, timedelta
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtWidgets import QMessageBox, QPushButton
 
 from pomodoro.core.google_merge import RemoteList, RemoteTask
 from pomodoro.core.settings import TimerSettings
@@ -509,7 +509,7 @@ def test_google_timer_menu(qtbot, with_google):
     window, _ = with_google
     menu = window._build_context_menu(_timer_item(window, "g2"))
     assert window.selected_id() == "g2"
-    assert _actions(menu) == ["Edit…", "Mark complete"]
+    assert _actions(menu) == ["Edit…", "Mark complete", "Delete…"]
     with qtbot.waitSignal(window.complete_requested) as blocker:
         _trigger(menu, "Mark complete")
     assert blocker.args == ["g2"]
@@ -620,11 +620,11 @@ def test_sync_now_button(qtbot, with_google):
     assert button.isEnabled()
 
 
-def test_duplicate_and_delete_disabled_for_google_timer(with_google):
+def test_duplicate_disabled_for_google_timer(with_google):
     window, _ = with_google
     assert window._edit_button.isEnabled()
     assert not window._duplicate_button.isEnabled()
-    assert not window._delete_button.isEnabled()
+    assert window._delete_button.isEnabled()
     window.select("a")
     assert window._duplicate_button.isEnabled() and window._delete_button.isEnabled()
 
@@ -798,3 +798,32 @@ def test_show_done_from_constructor(qtbot):
     qtbot.addWidget(win)
     assert win.shows_done()
     assert win.selected_id() == "a"
+
+
+def test_google_task_can_be_deleted_not_duplicated(qtbot, with_google, monkeypatch):
+    window, _ = with_google
+    window.select("g2")
+    assert window._delete_button.isEnabled()
+    assert not window._duplicate_button.isEnabled()
+
+    asked = []
+
+    def question(_parent, title, text):
+        asked.append((title, text))
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    with qtbot.waitSignal(window.delete_requested) as blocker:
+        window._delete_button.click()
+    assert blocker.args == ["g2"]
+    assert asked == [
+        (
+            "Delete task",
+            "Delete the task “Milk” from Google Tasks? This also deletes it in Google.",
+        )
+    ]
+
+    window.select("b")
+    asked.clear()
+    window._delete_button.click()
+    assert asked == [("Delete timer", 'Delete the timer "Beta"?')]

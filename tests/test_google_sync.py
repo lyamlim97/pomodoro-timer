@@ -40,6 +40,11 @@ class FakeClient:
         done = tuple(self.done) if completed_since else ()
         return SyncResult((INBOX, WORK), tuple(self.tasks), done)
 
+    def delete(self, list_id, task_id):
+        if self.error:
+            raise RuntimeError(self.error)
+        self.calls.append(("delete", list_id, task_id))
+
     def reopen(self, task_list, task_id):
         if self.error:
             raise RuntimeError(self.error)
@@ -231,4 +236,20 @@ def test_reopen_error_emits_failed(qtbot, make_sync):
     sync = make_sync(FakeClient(error="nope"))
     with qtbot.waitSignal(sync.failed) as blocker:
         sync.reopen_task(DONE)
+    assert blocker.args == ["nope"]
+
+
+def test_delete_task(qtbot, make_sync):
+    client = FakeClient()
+    sync = make_sync(client)
+    with qtbot.waitSignal(sync.deleted) as blocker:
+        sync.delete_task("timer-1", "L1", "t1")
+    assert blocker.args == ["timer-1"]
+    assert client.calls == [("delete", "L1", "t1")]
+
+
+def test_delete_error_emits_failed(qtbot, make_sync):
+    sync = make_sync(FakeClient(error="nope"))
+    with qtbot.assertNotEmitted(sync.deleted), qtbot.waitSignal(sync.failed) as blocker:
+        sync.delete_task("timer-1", "L1", "t1")
     assert blocker.args == ["nope"]

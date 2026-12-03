@@ -45,6 +45,10 @@ class FakeService:
         self.calls.append(("patch", kwargs))
         return _Request({"id": kwargs["task"], **kwargs["body"]})
 
+    def delete(self, **kwargs):
+        self.calls.append(("delete", kwargs))
+        return _Request("")
+
     def move(self, **kwargs):
         self.calls.append(("move", kwargs))
         return _Request({"id": "moved", "title": "Moved title", "due": None})
@@ -151,3 +155,9 @@ def test_reopen_marks_task_not_done(client_with):
         )
     ]
     assert task == RemoteTask("t2", "L2", "Work", "")
+
+
+def test_delete(client_with):
+    service = FakeService()
+    client_with(service).delete("L2", "t1")
+    assert service.calls == [("delete", {"tasklist": "L2", "task": "t1"})]
