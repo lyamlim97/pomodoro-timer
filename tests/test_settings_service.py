@@ -1,7 +1,7 @@
 import pytest
 
 from pomodoro.core.phases import Durations
-from pomodoro.core.settings import Settings
+from pomodoro.core.settings import AppSettings, SoundSettings, TimerSettings
 from pomodoro.services.settings_service import SettingsService
 
 
@@ -10,53 +10,130 @@ def ini_path(tmp_path):
     return tmp_path / "settings.ini"
 
 
+def _round_trip(ini_path, settings: AppSettings) -> AppSettings:
+    SettingsService(ini_path).save(settings)
+    return SettingsService(ini_path).load()
+
+
 def test_defaults_when_file_missing(ini_path):
-    assert SettingsService(ini_path).load() == Settings()
+    loaded = SettingsService(ini_path).load()
+    assert len(loaded.timers) == 1
+    timer = loaded.timers[0]
+    assert timer == TimerSettings(id=timer.id)
+    assert loaded.selected_id == timer.id
+    assert loaded.sound == SoundSettings()
 
 
-def test_round_trip(ini_path):
-    settings = Settings(
+def test_round_trip_multiple_timers(ini_path):
+    work = TimerSettings(
+        id="a",
+        name="Work",
         work_min=50,
         short_break_min=10,
         long_break_min=30,
         sessions_before_long_break=3,
         auto_start_breaks=True,
         auto_start_work=True,
+        alarm_sound="digital",
     )
+    study = TimerSettings(id="b", name="Study", group="School", alarm_sound="chime")
+    settings = AppSettings(
+        timers=(work, study), selected_id="b", sound=SoundSettings(enabled=False, volume=35)
+    )
+    assert _round_trip(ini_path, settings) == settings
+
+
+def test_saving_fewer_timers_drops_the_rest(ini_path):
+    three = AppSettings(timers=tuple(TimerSettings(id=i, name=i) for i in "abc"), selected_id="a")
+    SettingsService(ini_path).save(three)
+    one = AppSettings(timers=(TimerSettings(id="a", name="a"),), selected_id="a")
+    assert _round_trip(ini_path, one).timers == one.timers
+
+
+def test_legacy_single_timer_file_is_migrated(ini_path):
+    ini_path.write_text(
+        "[General]\nwork_min=50\nauto_start_breaks=true\nalarm_sound=chime\n"
+        "sound_enabled=false\nvolume=35\n"
+    )
+    loaded = SettingsService(ini_path).load()
+    assert len(loaded.timers) == 1
+    timer = loaded.timers[0]
+    assert (timer.name, timer.work_min, timer.auto_start_breaks, timer.alarm_sound) == (
+        "Pomodoro",
+        50,
+        True,
+        "chime",
+    )
+    assert loaded.sound == SoundSettings(enabled=False, volume=35)
+
+
+def test_saving_removes_legacy_keys(ini_path):
+    ini_path.write_text("[General]\nwork_min=50\n")
+    service = SettingsService(ini_path)
+    service.save(service.load())
+    assert "work_min=50" not in ini_path.read_text().split("[timers]")[0]
+    assert SettingsService(ini_path).load().timers[0].work_min == 50
+
+
+def test_no_timers_round_trip(ini_path):
+    SettingsService(ini_path).save(AppSettings.default())
+    empty = AppSettings(sound=SoundSettings(volume=30))
+    loaded = _round_trip(ini_path, empty)
+    assert loaded.timers == ()
+    assert loaded.selected_id is None
+    assert loaded.sound == empty.sound
+
+
+def test_duplicate_and_missing_ids_are_dropped(ini_path):
+    ini_path.write_text(
+        "[timers]\nsize=4\n"
+        "1\\id=a\n1\\name=First\n"
+        "2\\id=a\n2\\name=Duplicate\n"
+        "3\\name=NoId\n"
+        "4\\id=b\n4\\name=Second\n"
+    )
+    loaded = SettingsService(ini_path).load()
+    assert [(t.id, t.name) for t in loaded.timers] == [("a", "First"), ("b", "Second")]
+
+
+def test_unknown_selected_timer_selects_first(ini_path):
+    settings = AppSettings(timers=(TimerSettings(id="a"),), selected_id="a")
     SettingsService(ini_path).save(settings)
-    assert SettingsService(ini_path).load() == settings
+    text = ini_path.read_text().replace("selected_timer=a", "selected_timer=zzz")
+    ini_path.write_text(text)
+    assert SettingsService(ini_path).load().selected_id == "a"
 
 
 def test_invalid_values_fall_back_to_defaults(ini_path):
     ini_path.write_text("[General]\nwork_min=abc\nauto_start_breaks=maybe\n")
-    loaded = SettingsService(ini_path).load()
-    assert loaded.work_min == Settings().work_min
+    loaded = SettingsService(ini_path).load().timers[0]
+    assert loaded.work_min == TimerSettings().work_min
     assert loaded.auto_start_breaks is False
 
 
 def test_out_of_range_values_are_clamped(ini_path):
     ini_path.write_text(
-        "[General]\nwork_min=999\nshort_break_min=0\nsessions_before_long_break=50\n"
+        "[General]\nvolume=250\n"
+        "[timers]\nsize=1\n1\\id=a\n1\\name=\n1\\work_min=999\n1\\short_break_min=0\n"
+        "1\\sessions_before_long_break=50\n1\\alarm_sound=klaxon\n"
     )
     loaded = SettingsService(ini_path).load()
-    assert loaded.work_min == 120
-    assert loaded.short_break_min == 1
-    assert loaded.sessions_before_long_break == 10
+    timer = loaded.timers[0]
+    assert timer.work_min == 120
+    assert timer.short_break_min == 1
+    assert timer.sessions_before_long_break == 10
+    assert timer.alarm_sound == "bell"
+    assert timer.name == "Pomodoro"
+    assert loaded.sound.volume == 100
 
 
 def test_to_durations():
-    durations = Settings(work_min=2, short_break_min=1, long_break_min=3).to_durations()
+    durations = TimerSettings(work_min=2, short_break_min=1, long_break_min=3).to_durations()
     assert durations == Durations(work_s=120, short_break_s=60, long_break_s=180)
 
 
-def test_sound_settings_round_trip(ini_path):
-    settings = Settings(sound_enabled=False, volume=35, alarm_sound="digital")
-    SettingsService(ini_path).save(settings)
-    assert SettingsService(ini_path).load() == settings
-
-
-def test_unknown_alarm_and_bad_volume_fall_back(ini_path):
-    ini_path.write_text("[General]\nalarm_sound=klaxon\nvolume=250\n")
+def test_all_invalid_timers_load_as_no_timers(ini_path):
+    ini_path.write_text("[timers]\nsize=1\n1\\name=NoId\n")
     loaded = SettingsService(ini_path).load()
-    assert loaded.alarm_sound == "bell"
-    assert loaded.volume == 100
+    assert loaded.timers == ()
+    assert loaded.selected_id is None

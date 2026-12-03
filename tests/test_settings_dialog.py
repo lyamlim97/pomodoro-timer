@@ -1,35 +1,43 @@
 from PySide6.QtWidgets import QDialogButtonBox, QPushButton
 
-from pomodoro.core.settings import Settings
+from pomodoro.core.settings import SoundSettings
 from pomodoro.ui.settings_dialog import SettingsDialog
 
 
-def test_dialog_round_trips_settings(qtbot):
-    settings = Settings(work_min=40, sessions_before_long_break=2, auto_start_work=True)
-    dialog = SettingsDialog(settings)
+def _dialog(qtbot, sound: SoundSettings) -> SettingsDialog:
+    dialog = SettingsDialog(sound)
     qtbot.addWidget(dialog)
-    assert dialog.settings() == settings
+    return dialog
+
+
+def test_dialog_round_trips_settings(qtbot):
+    sound = SoundSettings(enabled=False, volume=35)
+    assert _dialog(qtbot, sound).settings() == sound
+
+
+def test_has_no_timer_settings(qtbot):
+    dialog = _dialog(qtbot, SoundSettings())
+    assert not hasattr(dialog, "_work")
+    assert not hasattr(dialog, "_alarm")
+
+
+def test_volume_disabled_when_sound_off(qtbot):
+    dialog = _dialog(qtbot, SoundSettings(enabled=False))
+    assert not dialog._volume.isEnabled()
+    dialog._sound_enabled.setChecked(True)
+    assert dialog._volume.isEnabled()
 
 
 def test_restore_defaults(qtbot):
-    dialog = SettingsDialog(Settings(work_min=40, auto_start_breaks=True))
-    qtbot.addWidget(dialog)
+    dialog = _dialog(qtbot, SoundSettings(enabled=False, volume=20))
     button_box = dialog.findChild(QDialogButtonBox)
     button_box.button(QDialogButtonBox.StandardButton.RestoreDefaults).click()
-    assert dialog.settings() == Settings()
+    assert dialog.settings() == SoundSettings()
 
 
-def test_sound_settings_round_trip(qtbot):
-    settings = Settings(sound_enabled=False, volume=35, alarm_sound="chime")
-    dialog = SettingsDialog(settings)
-    qtbot.addWidget(dialog)
-    assert dialog.settings() == settings
-
-
-def test_preview_emits_selected_alarm_and_volume(qtbot):
-    dialog = SettingsDialog(Settings(volume=55, alarm_sound="digital"))
-    qtbot.addWidget(dialog)
+def test_preview_emits_volume(qtbot):
+    dialog = _dialog(qtbot, SoundSettings(volume=55))
     preview = next(b for b in dialog.findChildren(QPushButton) if b.text() == "Preview")
     with qtbot.waitSignal(dialog.preview_requested) as blocker:
         preview.click()
-    assert blocker.args == ["digital", 55]
+    assert blocker.args == [55]

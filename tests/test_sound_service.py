@@ -25,28 +25,31 @@ def sound(qtbot):
     return SoundService()
 
 
-def test_configure_sets_source_and_volume(sound):
-    sound.configure(enabled=True, volume=40, alarm="chime")
+def test_play_alarm_uses_given_sound_and_configured_volume(sound, played):
+    sound.configure(enabled=True, volume=40)
+    sound.play_alarm("chime")
     effect = sound._alarm
+    assert played == [effect]
     assert effect.source().toLocalFile().endswith("chime.wav")
     assert effect.volume() == pytest.approx(0.4 * sound_service.MASTER_GAIN)
 
 
-def test_play_alarm_when_enabled(sound, played):
-    sound.configure(enabled=True, volume=80, alarm="bell")
-    sound.play_alarm()
-    assert played == [sound._alarm]
+def test_each_alarm_plays_its_own_sound(sound, played):
+    sound.play_alarm("digital")
+    assert sound._alarm.source().toLocalFile().endswith("digital.wav")
+    sound.play_alarm("bell")
+    assert sound._alarm.source().toLocalFile().endswith("bell.wav")
 
 
 def test_no_alarm_when_disabled(sound, played):
-    sound.configure(enabled=False, volume=80, alarm="bell")
-    sound.play_alarm()
+    sound.configure(enabled=False, volume=80)
+    sound.play_alarm("bell")
     assert played == []
 
 
-def test_preview_plays_even_when_disabled_and_keeps_alarm_config(sound, played):
-    sound.configure(enabled=False, volume=80, alarm="bell")
+def test_preview_plays_even_when_disabled(sound, played):
+    sound.configure(enabled=False, volume=80)
     sound.preview("digital", 30)
     assert played == [sound._preview]
-    assert sound._alarm.source().toLocalFile().endswith("bell.wav")
+    assert sound._preview.source().toLocalFile().endswith("digital.wav")
     assert not sound.enabled
