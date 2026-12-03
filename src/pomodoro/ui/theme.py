@@ -30,7 +30,7 @@ QFrame#card {{
 QLabel {{
     background: transparent;
 }}
-QLabel#phaseLabel, QLabel#cycleLabel {{
+QLabel#phaseLabel, QLabel#cycleLabel, QLabel#emptyLabel {{
     color: {MUTED};
 }}
 QPushButton {{
@@ -54,6 +54,70 @@ QSpinBox, QComboBox, QLineEdit {{
     border: 1px solid {TRACK};
     border-radius: 6px;
     padding: 4px 8px;
+    selection-background-color: {TRACK};
+    selection-color: {FOREGROUND};
+}}
+QTreeWidget#timerList {{
+    background-color: {CARD};
+    border: none;
+    border-radius: 16px;
+    padding: 6px;
+    outline: none;
+    show-decoration-selected: 0;
+    selection-background-color: transparent;
+}}
+QTreeWidget#timerList::item {{
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin: 2px 0;
+}}
+QTreeWidget#timerList::item:selected {{
+    background-color: {TRACK};
+    color: {FOREGROUND};
+}}
+QTreeWidget#timerList::item:hover:!selected {{
+    background-color: {BUTTON};
+}}
+QTreeWidget#timerList::branch, QTreeWidget#timerList::branch:selected {{
+    background: transparent;
+}}
+QMenu {{
+    background-color: {CARD};
+    color: {FOREGROUND};
+    border: 1px solid {TRACK};
+    border-radius: 8px;
+    padding: 4px;
+}}
+QMenu::item {{
+    background: transparent;
+    padding: 6px 24px 6px 24px;
+    border-radius: 6px;
+}}
+QMenu::item:selected {{
+    background-color: {TRACK};
+}}
+QMenu::item:disabled {{
+    color: {MUTED};
+}}
+QMenu::separator {{
+    height: 1px;
+    background: {TRACK};
+    margin: 4px 8px;
+}}
+QPushButton#sidebarButton {{
+    padding: 6px 10px;
+    border-radius: 14px;
+}}
+QGroupBox {{
+    border: 1px solid {TRACK};
+    border-radius: 8px;
+    margin-top: 14px;
+    padding-top: 8px;
+}}
+QGroupBox::title {{
+    subcontrol-origin: margin;
+    left: 10px;
+    color: {MUTED};
 }}
 QComboBox QAbstractItemView {{
     background-color: {CARD};

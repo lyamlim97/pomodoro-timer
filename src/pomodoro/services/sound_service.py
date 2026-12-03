@@ -26,25 +26,27 @@ def _restart(effect: QSoundEffect) -> None:
 
 
 class SoundService(QObject):
-    """Plays the alarm when a phase finishes."""
+    """Plays a timer's alarm when its phase finishes. On/off and volume apply to all timers."""
 
     def __init__(self, parent: QObject | None = None) -> None:
         super().__init__(parent)
         self._alarm = QSoundEffect(self)
         self._preview = QSoundEffect(self)
         self._enabled = True
-        self.configure(enabled=True, volume=80, alarm=ALARM_SOUNDS[0])
+        self._volume = 80
+        _load(self._alarm, ALARM_SOUNDS[0], self._volume)
 
     @property
     def enabled(self) -> bool:
         return self._enabled
 
-    def configure(self, *, enabled: bool, volume: int, alarm: str) -> None:
+    def configure(self, *, enabled: bool, volume: int) -> None:
         self._enabled = enabled
-        _load(self._alarm, alarm, volume)
+        self._volume = volume
 
-    def play_alarm(self) -> None:
+    def play_alarm(self, alarm: str) -> None:
         if self._enabled:
+            _load(self._alarm, alarm, self._volume)
             _restart(self._alarm)
 
     def preview(self, alarm: str, volume: int) -> None:
