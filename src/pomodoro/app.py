@@ -5,7 +5,16 @@ from pathlib import Path
 
 from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
-from pomodoro.core.google_merge import RemoteList, RemoteTask, SyncResult, merge, timer_from_task
+from pomodoro.core.google_merge import (
+    RemoteList,
+    RemoteTask,
+    SyncResult,
+    forget,
+    merge,
+    remember,
+    restore_base,
+    timer_from_task,
+)
 from pomodoro.core.phases import Phase
 from pomodoro.core.settings import ALARM_SOUNDS, AppSettings, TimerSettings, new_timer_id
 from pomodoro.services.google_sync import GoogleSync
@@ -40,6 +49,8 @@ def run() -> int:
     loaded = settings_service.load()
     sound_settings = loaded.sound
     google_settings = loaded.google
+    # Seeded from the loaded timers too, so settings saved before this store existed are kept.
+    task_memory = remember(loaded.task_settings, loaded.timers)
 
     manager = TimerManager(loaded.timers)
     google = GoogleSync(
@@ -58,6 +69,8 @@ def run() -> int:
     window = MainWindow(manager, loaded.selected_id, loaded.show_done)
 
     def save() -> None:
+        nonlocal task_memory
+        task_memory = remember(task_memory, manager.all_settings())
         settings_service.save(
             AppSettings(
                 timers=manager.all_settings(),
@@ -66,6 +79,7 @@ def run() -> int:
                 sound=sound_settings,
                 google=google_settings,
                 window_geometry=window.saved_geometry(),
+                task_settings=task_memory,
             )
         )
 
@@ -153,7 +167,7 @@ def run() -> int:
     def apply_google_tasks(synced: SyncResult) -> None:
         window.set_google_lists(synced.lists)
         window.set_completed_tasks(synced.completed)
-        result = merge(manager.all_settings(), synced.tasks)
+        result = merge(manager.all_settings(), synced.tasks, task_memory)
         for timer_id in result.removed_ids:
             manager.remove(timer_id)
         for settings in result.updated:
@@ -190,7 +204,7 @@ def run() -> int:
     def on_task_reopened(task: RemoteTask) -> None:
         window.set_completed_tasks(t for t in window.completed_tasks() if t.task_id != task.task_id)
         if all(s.google_task_id != task.task_id for s in manager.all_settings()):
-            on_task_created(task)
+            on_task_created(task, restore_base(task_memory, task.task_id))
 
     def new_task(list_id: str) -> None:
         if not google.lists:
@@ -200,8 +214,8 @@ def run() -> int:
         if dialog.exec() == QDialog.DialogCode.Accepted:
             google.create_task(dialog.task_list(), dialog.title(), dialog.due())
 
-    def on_task_created(task: RemoteTask) -> None:
-        timer = timer_from_task(task)
+    def on_task_created(task: RemoteTask, base: TimerSettings | None = None) -> None:
+        timer = timer_from_task(task, base)
         manager.add(timer)
         window.select(timer.id)
         save()
@@ -254,10 +268,13 @@ def run() -> int:
             save()
 
     def on_task_deleted(timer_id: str) -> None:
+        nonlocal task_memory
         if timer_id not in manager.ids():
             return
-        name = manager.settings(timer_id).name
+        settings = manager.settings(timer_id)
+        name = settings.name
         manager.remove(timer_id)
+        task_memory = forget(task_memory, settings.google_task_id or "")  # can't come back
         save()
         window.show_status(f"Deleted “{name}” from Google Tasks.")
 

@@ -1,4 +1,5 @@
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
 from pomodoro.core.phases import Durations
@@ -93,6 +94,8 @@ class AppSettings:
     sound: SoundSettings = SoundSettings()
     google: GoogleSettings = GoogleSettings()
     window_geometry: str = ""  # the main window's size and position, as the UI encodes it
+    # Google task ID -> that task's own timer settings, kept while its timer is gone.
+    task_settings: Mapping[str, TimerSettings] = field(default_factory=dict)
 
     @classmethod
     def default(cls) -> "AppSettings":
