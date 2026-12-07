@@ -11,6 +11,7 @@ from pomodoro.core.settings import TimerSettings
 from pomodoro.services.timer_manager import TimerManager
 from pomodoro.ui.main_window import ID_ROLE, MainWindow
 from pomodoro.ui.theme import DUE_TODAY, MUTED, OVERDUE
+from pomodoro.ui.timer_view import format_due
 
 
 @pytest.fixture(autouse=True)
@@ -400,6 +401,8 @@ def test_menu_delete_targets_right_clicked_timer(qtbot, grouped, monkeypatch):
 
 # Google Tasks
 
+FUTURE_DUE = (date.today() + timedelta(days=30)).isoformat()  # never overdue, whenever tests run
+
 
 @pytest.fixture
 def with_google(qtbot):
@@ -413,7 +416,7 @@ def with_google(qtbot):
                 google_task_id="t1",
                 google_list_id="L2",
                 google_list_title="Work",
-                due="2026-12-05",
+                due=FUTURE_DUE,
             ),
             TimerSettings(
                 id="g2",
@@ -485,8 +488,9 @@ def test_selecting_in_one_list_clears_the_other(with_google):
 
 def test_due_date_in_sidebar_and_view(with_google):
     window, _ = with_google
-    assert window._items["g1"].text(0) == "Report\n25:00 · Work · Due 5 Dec"
-    assert window.view._due_label.text() == "Due 5 Dec"
+    label = f"Due {format_due(FUTURE_DUE)}"
+    assert window._items["g1"].text(0) == f"Report\n25:00 · Work · {label}"
+    assert window.view._due_label.text() == label
     window.select("g2")
     assert window.view._due_label.isHidden()
 
