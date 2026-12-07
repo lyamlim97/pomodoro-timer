@@ -1,7 +1,7 @@
 from collections.abc import Iterable, Sequence
 from datetime import datetime, time, timedelta
 
-from PySide6.QtCore import QByteArray, QPoint, Qt, QTimer, Signal, SignalInstance
+from PySide6.QtCore import QByteArray, QPoint, QSize, Qt, QTimer, Signal, SignalInstance
 from PySide6.QtGui import QColor, QFont, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
@@ -24,7 +24,7 @@ from pomodoro.core.google_merge import RemoteList, RemoteTask
 from pomodoro.core.settings import TimerSettings
 from pomodoro.services.timer_manager import TimerManager
 from pomodoro.ui.progress_ring import format_mmss
-from pomodoro.ui.theme import MUTED, PHASE_COLORS
+from pomodoro.ui.theme import ICON_GRID, MUTED, PHASE_COLORS, app_icon
 from pomodoro.ui.timer_view import DUE_COLORS, TimerView, due_status, due_text
 
 ID_ROLE = Qt.ItemDataRole.UserRole  # on timer items
@@ -38,6 +38,9 @@ SHOW_COMPLETED_LABEL = "Show completed (last 7 days)"
 SHOW_DONE_LABEL = "Show done timers"
 MIN_WIDTH = 320
 MIN_HEIGHT = 420
+APP_ICON_SIZE = 32  # a multiple of the icon's 16px grid, so its pixels stay square
+PAGE_MARGIN = 20  # around each page's content
+HEADER_INSET = 10  # the app header's distance from the window's top-left corner
 BACK_KEYS = (Qt.Key.Key_Escape, Qt.Key.Key_Backspace)  # leave a timer's screen for the list
 
 GOOGLE = "google"
@@ -150,8 +153,9 @@ class MainWindow(QMainWindow):
         self._pages.addWidget(self._list_page)
         self._pages.addWidget(self._timer_page)
 
+        # Each page pads itself (PAGE_MARGIN), so the app header can sit nearer the corner.
         layout = QVBoxLayout()
-        layout.setContentsMargins(20, 20, 20, 20)
+        layout.setContentsMargins(0, 0, 0, 0)
         layout.addWidget(self._pages)
 
         central = QWidget()
@@ -325,6 +329,27 @@ class MainWindow(QMainWindow):
         card_layout.addWidget(message)
         return card
 
+    def _build_app_header(self) -> QHBoxLayout:
+        """The app's icon and name, at the top of the list page."""
+        icon = QLabel()
+        icon.setObjectName("appIcon")
+        # A whole multiple of the 16px art grid in physical pixels, whatever the display
+        # scaling, so each art pixel is a square block of screen pixels.
+        ratio = self.devicePixelRatioF()
+        physical = max(ICON_GRID, int(APP_ICON_SIZE * ratio) // ICON_GRID * ICON_GRID)
+        pixmap = app_icon().pixmap(QSize(physical, physical), 1.0)
+        pixmap.setDevicePixelRatio(ratio)
+        icon.setPixmap(pixmap)
+        self._app_title = QLabel("Pomodoro")
+        self._app_title.setObjectName("appTitle")
+        header = QHBoxLayout()
+        header.setContentsMargins(HEADER_INSET, HEADER_INSET, PAGE_MARGIN, 0)
+        header.setSpacing(8)
+        header.addWidget(icon)
+        header.addWidget(self._app_title)
+        header.addStretch(1)
+        return header
+
     def _build_list_page(self) -> QWidget:
         """The lists (or the empty card when there is nothing to list), then Add and Settings."""
         self._list_stack = QStackedWidget()
@@ -346,12 +371,18 @@ class MainWindow(QMainWindow):
         for button in (self._add_button, settings_button):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
 
+        body = QVBoxLayout()
+        body.setContentsMargins(PAGE_MARGIN, 0, PAGE_MARGIN, PAGE_MARGIN)
+        body.setSpacing(16)
+        body.addWidget(self._list_stack, stretch=1)
+        body.addLayout(buttons)
+
         page = QWidget()
         layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(16)
-        layout.addWidget(self._list_stack, stretch=1)
-        layout.addLayout(buttons)
+        layout.setSpacing(12)
+        layout.addLayout(self._build_app_header())
+        layout.addLayout(body, stretch=1)
         return page
 
     def _build_timer_page(self) -> QWidget:
@@ -385,7 +416,7 @@ class MainWindow(QMainWindow):
 
         page = QWidget()
         layout = QVBoxLayout(page)
-        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setContentsMargins(PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN, PAGE_MARGIN)
         layout.setSpacing(12)
         layout.addLayout(header)
         layout.addWidget(self._view, stretch=1)

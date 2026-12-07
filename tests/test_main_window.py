@@ -4,13 +4,13 @@ from datetime import date, timedelta
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QMessageBox, QPushButton, QStyle, QStyleOptionViewItem
+from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QStyle, QStyleOptionViewItem
 
 from pomodoro.core.google_merge import RemoteList, RemoteTask
 from pomodoro.core.settings import TimerSettings
 from pomodoro.services.timer_manager import TimerManager
 from pomodoro.ui.main_window import ID_ROLE, MainWindow
-from pomodoro.ui.theme import DUE_TODAY, MUTED, OVERDUE
+from pomodoro.ui.theme import DUE_TODAY, ICON_GRID, MUTED, OVERDUE
 from pomodoro.ui.timer_view import format_due
 
 
@@ -80,6 +80,21 @@ def test_add_and_remove_rebuild_list(window, manager):
     assert window._tree.topLevelItemCount() == 2
     assert window.selected_id() in ("a", "c")
     assert window.view._timer is manager.timer(window.selected_id())
+
+
+def test_app_header_shows_on_the_list_page_only(window):
+    assert window._app_title.text() == "Pomodoro"
+    assert window._app_title.isVisibleTo(window)
+    window.open_timer("b")
+    assert not window._app_title.isVisibleTo(window)
+    window.show_list()
+    assert window._app_title.isVisibleTo(window)
+
+
+def test_app_header_icon_is_a_whole_multiple_of_the_pixel_grid(window):
+    pixmap = window.findChild(QLabel, "appIcon").pixmap()
+    assert pixmap.width() % ICON_GRID == 0
+    assert pixmap.width() == pixmap.height()
 
 
 def test_deleting_every_timer_shows_empty_state(window, manager):
