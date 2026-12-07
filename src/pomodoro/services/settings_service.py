@@ -3,11 +3,14 @@ from pathlib import Path
 
 from PySide6.QtCore import QSettings
 
+from pomodoro.core.google_merge import OWN_FIELDS
 from pomodoro.core.settings import AppSettings, GoogleSettings, SoundSettings, TimerSettings
 
 ORGANIZATION = "PomodoroTimer"
 APPLICATION = "settings"
 TIMERS_ARRAY = "timers"
+TASK_SETTINGS_ARRAY = "google_task_settings"
+TASK_ID_KEY = "google_task_id"
 SELECTED_KEY = "selected_timer"
 SHOW_DONE_KEY = "show_done_timers"
 SOUND_KEYS = {"enabled": "sound_enabled", "volume": "volume"}
@@ -60,6 +63,7 @@ class SettingsService:
             show_done=bool(_coerce(self._qsettings.value(SHOW_DONE_KEY, False), False)),
             sound=self._load_sound(),
             google=self._load_google(),
+            task_settings=self._load_task_settings(),
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -74,6 +78,7 @@ class SettingsService:
                 self._qsettings.setValue(f.name, "" if value is None else value)
         self._qsettings.endArray()
         self._qsettings.setValue(f"{TIMERS_ARRAY}/size", len(settings.timers))
+        self._save_task_settings(settings)
         self._qsettings.setValue(SELECTED_KEY, settings.selected_id or "")
         self._qsettings.setValue(SHOW_DONE_KEY, settings.show_done)
         for attr, key in SOUND_KEYS.items():
@@ -107,6 +112,37 @@ class SettingsService:
             raw = self._qsettings.value(f.name, "" if default is None else default)
             values[f.name] = _coerce(raw, "" if default is None else default)
         return TimerSettings(id=defaults.id, **values).clamped()
+
+    def _save_task_settings(self, settings: AppSettings) -> None:
+        self._qsettings.remove(TASK_SETTINGS_ARRAY)
+        self._qsettings.beginWriteArray(TASK_SETTINGS_ARRAY, len(settings.task_settings))
+        for index, (task_id, own) in enumerate(settings.task_settings.items()):
+            self._qsettings.setArrayIndex(index)
+            self._qsettings.setValue(TASK_ID_KEY, task_id)
+            for name in OWN_FIELDS:
+                self._qsettings.setValue(name, getattr(own, name))
+        self._qsettings.endArray()
+        self._qsettings.setValue(f"{TASK_SETTINGS_ARRAY}/size", len(settings.task_settings))
+
+    def _load_task_settings(self) -> dict[str, TimerSettings]:
+        """Each Google task's own timer settings; empty in files written before they were kept."""
+        defaults = TimerSettings()
+        result: dict[str, TimerSettings] = {}
+        size = self._qsettings.beginReadArray(TASK_SETTINGS_ARRAY)
+        for index in range(size):
+            self._qsettings.setArrayIndex(index)
+            task_id = str(self._qsettings.value(TASK_ID_KEY, "")).strip()
+            if not task_id or task_id in result:
+                continue
+            values = {
+                name: _coerce(
+                    self._qsettings.value(name, getattr(defaults, name)), getattr(defaults, name)
+                )
+                for name in OWN_FIELDS
+            }
+            result[task_id] = TimerSettings(id=task_id, **values).clamped()
+        self._qsettings.endArray()
+        return result
 
     def _load_sound(self) -> SoundSettings:
         defaults = SoundSettings()

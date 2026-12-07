@@ -167,3 +167,47 @@ def test_google_settings_default_and_clamped(ini_path):
     assert SettingsService(ini_path).load().google == GoogleSettings()
     ini_path.write_text("[General]\ngoogle_sync_interval_min=9999\n")
     assert SettingsService(ini_path).load().google.sync_interval_min == 240
+
+
+def test_round_trip_task_settings(ini_path):
+    own = TimerSettings(id="t1", work_min=40, auto_start_work=True, alarm_sound="digital")
+    settings = AppSettings(
+        timers=(TimerSettings(id="a"),), selected_id="a", task_settings={"t1": own}
+    )
+    assert _round_trip(ini_path, settings).task_settings == {"t1": own}
+
+
+def test_saving_fewer_task_settings_drops_the_rest(ini_path):
+    two = {i: TimerSettings(id=i, work_min=40) for i in ("t1", "t2")}
+    SettingsService(ini_path).save(AppSettings(task_settings=two))
+    one = {"t2": two["t2"]}
+    assert _round_trip(ini_path, AppSettings(task_settings=one)).task_settings == one
+
+
+def test_file_without_task_settings_loads_empty(ini_path):
+    SettingsService(ini_path).save(AppSettings(timers=(TimerSettings(id="a"),), selected_id="a"))
+    text = ini_path.read_text()
+    assert "google_task_settings" in text
+    kept = (line for line in text.splitlines() if "google_task" not in line)
+    ini_path.write_text("\n".join(kept))
+    assert SettingsService(ini_path).load().task_settings == {}
+
+
+def test_bad_task_settings_are_clamped_and_blank_ids_skipped(ini_path):
+    lines = [
+        "[google_task_settings]",
+        "size=3",
+        r"1\google_task_id=t1",
+        r"1\work_min=999",
+        r"1\alarm_sound=nope",
+        r"1\auto_start_work=maybe",
+        r"2\google_task_id=",
+        r"2\work_min=40",
+        r"3\google_task_id=t1",
+        r"3\work_min=50",
+    ]
+    ini_path.write_text("\n".join(lines) + "\n")
+    loaded = SettingsService(ini_path).load().task_settings
+    assert list(loaded) == ["t1"]
+    own = loaded["t1"]
+    assert (own.work_min, own.alarm_sound, own.auto_start_work) == (120, "bell", False)
