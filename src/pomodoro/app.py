@@ -65,6 +65,7 @@ def run() -> int:
                 show_done=window.shows_done(),
                 sound=sound_settings,
                 google=google_settings,
+                window_geometry=window.saved_geometry(),
             )
         )
 
@@ -83,7 +84,7 @@ def run() -> int:
             done=False,
         )
         manager.add(new)
-        window.select(new.id)
+        window.open_timer(new.id)
         save()
 
     def edit_timer(timer_id: str) -> None:
@@ -281,7 +282,9 @@ def run() -> int:
     window.edit_requested.connect(edit_timer)
     window.settings_requested.connect(edit_settings)
     window.selection_changed.connect(lambda _timer_id: save())
-    window.resize(620, 460)
+    if not window.restore_saved_geometry(loaded.window_geometry):
+        window.resize(400, 560)  # first launch
+    app.aboutToQuit.connect(save)  # keep where the window was moved or resized to
     window.show()
     google.refresh()
     return app.exec()

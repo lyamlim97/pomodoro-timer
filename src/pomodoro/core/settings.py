@@ -92,6 +92,7 @@ class AppSettings:
     show_done: bool = False  # list local timers that are ticked off
     sound: SoundSettings = SoundSettings()
     google: GoogleSettings = GoogleSettings()
+    window_geometry: str = ""  # the main window's size and position, as the UI encodes it
 
     @classmethod
     def default(cls) -> "AppSettings":

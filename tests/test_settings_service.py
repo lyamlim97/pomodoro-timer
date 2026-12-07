@@ -167,3 +167,9 @@ def test_google_settings_default_and_clamped(ini_path):
     assert SettingsService(ini_path).load().google == GoogleSettings()
     ini_path.write_text("[General]\ngoogle_sync_interval_min=9999\n")
     assert SettingsService(ini_path).load().google.sync_interval_min == 240
+
+
+def test_window_geometry_round_trip(ini_path):
+    assert SettingsService(ini_path).load().window_geometry == ""
+    settings = AppSettings(timers=(TimerSettings(id="a"),), window_geometry="AdnQywADAAA=")
+    assert _round_trip(ini_path, settings).window_geometry == "AdnQywADAAA="

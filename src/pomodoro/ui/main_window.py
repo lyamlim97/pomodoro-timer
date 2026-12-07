@@ -1,11 +1,10 @@
 from collections.abc import Iterable, Sequence
 from datetime import datetime, time, timedelta
 
-from PySide6.QtCore import QPoint, Qt, QTimer, Signal, SignalInstance
-from PySide6.QtGui import QColor, QFont
+from PySide6.QtCore import QByteArray, QPoint, Qt, QTimer, Signal, SignalInstance
+from PySide6.QtGui import QColor, QFont, QKeyEvent, QMouseEvent
 from PySide6.QtWidgets import (
     QFrame,
-    QGridLayout,
     QHBoxLayout,
     QInputDialog,
     QLabel,
@@ -37,9 +36,9 @@ SYNC_LABEL = "⟳"
 SYNCING_LABEL = "…"
 SHOW_COMPLETED_LABEL = "Show completed (last 7 days)"
 SHOW_DONE_LABEL = "Show done timers"
-SIDEBAR_WIDTH = 260  # starting width; the user can drag it
-SIDEBAR_MIN_WIDTH = 220
-VIEW_MIN_WIDTH = 280
+MIN_WIDTH = 320
+MIN_HEIGHT = 420
+BACK_KEYS = (Qt.Key.Key_Escape, Qt.Key.Key_Backspace)  # leave a timer's screen for the list
 
 GOOGLE = "google"
 # A header is a local group name, None for "Ungrouped", or (GOOGLE, list id).
@@ -89,30 +88,17 @@ class MainWindow(QMainWindow):
         self._completing: set[str] = set()  # ticked open tasks
         self._reopening: set[str] = set()  # unticked completed tasks
         self._collapsed: set[HeaderKey] = set()
+        # The item whose tick box (or text) changed in the event being handled: a click
+        # that ticks a timer must not open it.
+        self._just_changed: QTreeWidgetItem | None = None
+        self._forget_change_timer = QTimer(self)
+        self._forget_change_timer.setSingleShot(True)
+        self._forget_change_timer.setInterval(0)  # once this event is over
+        self._forget_change_timer.timeout.connect(self._forget_change)
         self.setWindowTitle("Pomodoro")
 
         self._tree = self._make_tree()
         self._google_tree = self._make_tree()
-
-        add_button = QPushButton("+ Add")
-        self._edit_button = QPushButton("Edit")
-        self._duplicate_button = QPushButton("Duplicate")
-        self._delete_button = QPushButton("Delete")
-        add_button.clicked.connect(self.add_requested)
-        self._edit_button.clicked.connect(lambda: self._emit_for_selected(self.edit_requested))
-        self._duplicate_button.clicked.connect(
-            lambda: self._emit_for_selected(self.duplicate_requested)
-        )
-        self._delete_button.clicked.connect(self._on_delete_clicked)
-
-        list_buttons = QGridLayout()
-        list_buttons.setSpacing(6)
-        for index, button in enumerate(
-            (add_button, self._edit_button, self._duplicate_button, self._delete_button)
-        ):
-            button.setObjectName("sidebarButton")
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            list_buttons.addWidget(button, index // 2, index % 2)
 
         self._sync_button = QPushButton(SYNC_LABEL)
         self._sync_button.setObjectName("sectionButton")
@@ -154,38 +140,24 @@ class MainWindow(QMainWindow):
         )
         self._splitter.addWidget(self._google_panel)
 
-        sidebar = QVBoxLayout()
-        sidebar.setSpacing(8)
-        sidebar.addWidget(self._splitter, stretch=1)
-        sidebar.addLayout(list_buttons)
-        sidebar_widget = QWidget()
-        sidebar_widget.setLayout(sidebar)
-        sidebar_widget.setMinimumWidth(SIDEBAR_MIN_WIDTH)
-
         self._view = TimerView()
         self._view.settings_requested.connect(self.settings_requested)
         self._empty = self._build_empty_state()
-        self._stack = QStackedWidget()
-        self._stack.addWidget(self._view)
-        self._stack.addWidget(self._empty)
-        self._stack.setMinimumWidth(VIEW_MIN_WIDTH)
+        self._list_page = self._build_list_page()
+        self._timer_page = self._build_timer_page()
+        # The list fills the window; clicking a timer swaps in its screen.
+        self._pages = QStackedWidget()
+        self._pages.addWidget(self._list_page)
+        self._pages.addWidget(self._timer_page)
 
-        # Drag the handle to resize the sidebar; a wider window widens the timer view.
-        self._main_splitter = QSplitter(Qt.Orientation.Horizontal)
-        self._main_splitter.setChildrenCollapsible(False)
-        self._main_splitter.addWidget(sidebar_widget)
-        self._main_splitter.addWidget(self._stack)
-        self._main_splitter.setStretchFactor(0, 0)
-        self._main_splitter.setStretchFactor(1, 1)
-        self._main_splitter.setSizes([SIDEBAR_WIDTH, VIEW_MIN_WIDTH])
-
-        layout = QHBoxLayout()
+        layout = QVBoxLayout()
         layout.setContentsMargins(20, 20, 20, 20)
-        layout.addWidget(self._main_splitter)
+        layout.addWidget(self._pages)
 
         central = QWidget()
         central.setLayout(layout)
         self.setCentralWidget(central)
+        self.setMinimumSize(MIN_WIDTH, MIN_HEIGHT)
         self.statusBar().setVisible(False)
         self.statusBar().messageChanged.connect(
             lambda text: self.statusBar().setVisible(bool(text))
@@ -217,6 +189,19 @@ class MainWindow(QMainWindow):
             item.parent().setExpanded(True)
         self._set_current(item)
         self._sync_view()
+
+    def open_timer(self, timer_id: str) -> None:
+        """Select the timer and show its screen in place of the list."""
+        if timer_id not in self._items:
+            return
+        self.select(timer_id)
+        self._pages.setCurrentWidget(self._timer_page)
+
+    def show_list(self) -> None:
+        self._pages.setCurrentWidget(self._list_page)
+
+    def is_timer_open(self) -> bool:
+        return self._pages.currentWidget() is self._timer_page
 
     def set_google_enabled(self, enabled: bool) -> None:
         """Whether the user is signed in to Google; the Google Tasks panel shows while they are."""
@@ -273,12 +258,12 @@ class MainWindow(QMainWindow):
         tree.setRootIsDecorated(False)
         tree.setIndentation(0)  # an indent shows as a dark strip beside the selection
         tree.setExpandsOnDoubleClick(False)
-        tree.setToolTip("Double-click a timer to edit it. Right-click for more.")
+        tree.setToolTip("Click a timer to open it. Right-click for more.")
         tree.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
         tree.customContextMenuRequested.connect(lambda pos: self._on_context_menu(tree, pos))
         tree.currentItemChanged.connect(self._on_current_item_changed)
         tree.itemClicked.connect(self._on_item_clicked)
-        tree.itemDoubleClicked.connect(self._on_item_double_clicked)
+        tree.itemActivated.connect(self._on_item_activated)  # Enter on the current item
         tree.itemExpanded.connect(lambda item: self._on_group_toggled(item, expanded=True))
         tree.itemCollapsed.connect(lambda item: self._on_group_toggled(item, expanded=False))
         tree.itemChanged.connect(self._on_item_changed)
@@ -313,7 +298,11 @@ class MainWindow(QMainWindow):
 
     def _update_google_panel(self) -> None:
         has_tasks = any(s.is_google for s in self._manager.all_settings())
-        self._google_panel.setVisible(self._google_enabled or has_tasks)
+        show_google = self._google_enabled or has_tasks
+        self._google_panel.setVisible(show_google)
+        # The empty card only while there is no timer at all, done ones included.
+        nothing_listed = not self._manager.ids() and not show_google
+        self._list_stack.setCurrentWidget(self._empty if nothing_listed else self._splitter)
 
     def _set_current(self, item: QTreeWidgetItem | None) -> None:
         """Make `item` current in its tree and clear the other tree, without signals."""
@@ -326,36 +315,104 @@ class MainWindow(QMainWindow):
                 tree.clearSelection()
             tree.blockSignals(False)
 
-    def _build_empty_state(self) -> QWidget:
+    @staticmethod
+    def _build_empty_state() -> QWidget:
         message = QLabel("No timers yet", alignment=Qt.AlignmentFlag.AlignCenter)
         message.setObjectName("emptyLabel")
         card = QFrame()
         card.setObjectName("card")
         card_layout = QVBoxLayout(card)
         card_layout.addWidget(message)
+        return card
 
-        add_button = QPushButton("+ Add timer")
-        add_button.clicked.connect(self.add_requested)
+    def _build_list_page(self) -> QWidget:
+        """The lists (or the empty card when there is nothing to list), then Add and Settings."""
+        self._list_stack = QStackedWidget()
+        self._list_stack.addWidget(self._splitter)
+        self._list_stack.addWidget(self._empty)
+
+        self._add_button = QPushButton("+ Add timer")
+        self._add_button.clicked.connect(self.add_requested)
         settings_button = QPushButton("⚙")
         settings_button.setObjectName("iconButton")
         settings_button.setToolTip("Settings (all timers)")
         settings_button.setAccessibleName("Settings")
         settings_button.clicked.connect(self.settings_requested)
+        self._list_settings_button = settings_button
         buttons = QHBoxLayout()
         buttons.setSpacing(8)
-        buttons.addWidget(add_button, stretch=1)
+        buttons.addWidget(self._add_button, stretch=1)
         buttons.addWidget(settings_button)
-        for button in (add_button, settings_button):
+        for button in (self._add_button, settings_button):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
 
-        widget = QWidget()
-        layout = QVBoxLayout(widget)
+        page = QWidget()
+        layout = QVBoxLayout(page)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(16)
-        layout.addWidget(card, stretch=1)
+        layout.addWidget(self._list_stack, stretch=1)
         layout.addLayout(buttons)
-        self._empty_add_button = add_button
-        return widget
+        return page
+
+    def _build_timer_page(self) -> QWidget:
+        """A header with Back and the timer's actions, above the timer itself."""
+        self._back_button = QPushButton("← Back")
+        self._back_button.setToolTip("Back to the list (Esc)")
+        self._back_button.clicked.connect(self.show_list)
+        self._edit_button = QPushButton("Edit")
+        self._duplicate_button = QPushButton("Duplicate")
+        self._delete_button = QPushButton("Delete")
+        self._edit_button.clicked.connect(lambda: self._emit_for_selected(self.edit_requested))
+        self._duplicate_button.clicked.connect(
+            lambda: self._emit_for_selected(self.duplicate_requested)
+        )
+        self._delete_button.clicked.connect(self._on_delete_clicked)
+
+        header = QHBoxLayout()
+        header.setSpacing(6)
+        header.addWidget(self._back_button)
+        header.addStretch(1)
+        for button in (self._edit_button, self._duplicate_button, self._delete_button):
+            header.addWidget(button)
+        for button in (
+            self._back_button,
+            self._edit_button,
+            self._duplicate_button,
+            self._delete_button,
+        ):
+            button.setObjectName("compactButton")
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+
+        page = QWidget()
+        layout = QVBoxLayout(page)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(12)
+        layout.addLayout(header)
+        layout.addWidget(self._view, stretch=1)
+        return page
+
+    def keyPressEvent(self, event: QKeyEvent) -> None:  # noqa: N802 (Qt override)
+        if event.key() in BACK_KEYS and self.is_timer_open():
+            self.show_list()  # like the ← Back button
+            return
+        super().keyPressEvent(event)
+
+    def mousePressEvent(self, event: QMouseEvent) -> None:  # noqa: N802 (Qt override)
+        # Buttons and the ring ignore all but the left button, so a back press reaches here.
+        if event.button() == Qt.MouseButton.BackButton and self.is_timer_open():
+            self.show_list()
+            return
+        super().mousePressEvent(event)
+
+    def saved_geometry(self) -> str:
+        """The window's size and position, as text for the settings file."""
+        return bytes(self.saveGeometry().toBase64().data()).decode("ascii")
+
+    def restore_saved_geometry(self, text: str) -> bool:
+        """Put the window back as `saved_geometry` left it; False if `text` is not usable."""
+        if not text:
+            return False
+        return self.restoreGeometry(QByteArray.fromBase64(text.encode()))
 
     def _rebuild_list(self) -> None:
         """Recreate both trees.
@@ -421,6 +478,7 @@ class MainWindow(QMainWindow):
 
         if self._selected_id not in self._items:
             self._selected_id = next(iter(self._items), None)
+            self.show_list()  # the open timer went: don't swap another one in under the user
         for tree in (self._tree, self._google_tree):
             tree.blockSignals(False)
         self._set_current(self._items.get(self._selected_id or ""))
@@ -550,11 +608,23 @@ class MainWindow(QMainWindow):
     def _on_item_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
         if self._is_header(item):
             item.setExpanded(not item.isExpanded())
+        elif self._is_timer(item) and item is not self._just_changed:  # not a tick-box click
+            self.open_timer(item.data(0, ID_ROLE))
+
+    def _forget_change(self) -> None:
+        self._just_changed = None
+
+    def _on_item_activated(self, item: QTreeWidgetItem, _column: int) -> None:
+        if self._is_timer(item):
+            self.open_timer(item.data(0, ID_ROLE))
 
     def _on_item_changed(self, item: QTreeWidgetItem, _column: int) -> None:
         """A Google task's tick box was clicked: complete it, or reopen a completed one."""
         if not item.flags() & Qt.ItemFlag.ItemIsUserCheckable:
             return
+        # A click on the tick box sends this, then itemClicked, in the same mouse release.
+        self._just_changed = item
+        self._forget_change_timer.start()
         checked = item.checkState(0) == Qt.CheckState.Checked
         task = item.data(0, COMPLETED_ROLE)
         if task is not None:
@@ -573,10 +643,6 @@ class MainWindow(QMainWindow):
             self._completing.add(task_id)
             self.complete_requested.emit(timer_id)
 
-    def _on_item_double_clicked(self, item: QTreeWidgetItem, _column: int) -> None:
-        if self._is_timer(item):
-            self.edit_requested.emit(item.data(0, ID_ROLE))
-
     def _on_group_toggled(self, header: QTreeWidgetItem, *, expanded: bool) -> None:
         key = self._key(header)
         if expanded:
@@ -587,7 +653,7 @@ class MainWindow(QMainWindow):
             self._refresh_header(key)
 
     def _sync_view(self) -> None:
-        """Point the view at the selected timer, or show the empty state when there is none."""
+        """Point the view at the selected timer; back to the list when there is none."""
         timer_id = self._selected_id
         is_google = timer_id is not None and self._manager.settings(timer_id).is_google
         self._edit_button.setEnabled(timer_id is not None)
@@ -595,12 +661,11 @@ class MainWindow(QMainWindow):
         self._duplicate_button.setEnabled(timer_id is not None and not is_google)  # one per task
         if timer_id is None:
             self._view.set_timer(None)
-            self._stack.setCurrentWidget(self._empty)
+            self.show_list()
             return
         settings = self._manager.settings(timer_id)
         self._view.set_timer(self._manager.timer(timer_id), settings.name)
         self._view.set_due(settings.due)
-        self._stack.setCurrentWidget(self._view)
         self.selection_changed.emit(timer_id)
 
     def _on_context_menu(self, tree: QTreeWidget, pos: QPoint) -> None:
@@ -635,6 +700,7 @@ class MainWindow(QMainWindow):
 
     def _add_google_timer_actions(self, menu: QMenu, timer_id: str) -> None:
         self.select(timer_id)
+        menu.addAction("Open", lambda: self.open_timer(timer_id))
         menu.addAction("Edit…", lambda: self.edit_requested.emit(timer_id))
         menu.addAction("Mark complete", lambda: self.complete_requested.emit(timer_id))
         menu.addSeparator()
@@ -663,6 +729,7 @@ class MainWindow(QMainWindow):
     def _add_timer_actions(self, menu: QMenu, timer_id: str) -> None:
         self.select(timer_id)
         current = self._manager.settings(timer_id).group
+        menu.addAction("Open", lambda: self.open_timer(timer_id))
         menu.addAction("Edit…", lambda: self.edit_requested.emit(timer_id))
         menu.addAction("Duplicate", lambda: self.duplicate_requested.emit(timer_id))
 

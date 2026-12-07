@@ -10,6 +10,7 @@ APPLICATION = "settings"
 TIMERS_ARRAY = "timers"
 SELECTED_KEY = "selected_timer"
 SHOW_DONE_KEY = "show_done_timers"
+GEOMETRY_KEY = "window_geometry"
 SOUND_KEYS = {"enabled": "sound_enabled", "volume": "volume"}
 GOOGLE_KEYS = {
     "sync_interval_min": "google_sync_interval_min",
@@ -60,6 +61,7 @@ class SettingsService:
             show_done=bool(_coerce(self._qsettings.value(SHOW_DONE_KEY, False), False)),
             sound=self._load_sound(),
             google=self._load_google(),
+            window_geometry=str(self._qsettings.value(GEOMETRY_KEY, "")),
         )
 
     def save(self, settings: AppSettings) -> None:
@@ -76,6 +78,7 @@ class SettingsService:
         self._qsettings.setValue(f"{TIMERS_ARRAY}/size", len(settings.timers))
         self._qsettings.setValue(SELECTED_KEY, settings.selected_id or "")
         self._qsettings.setValue(SHOW_DONE_KEY, settings.show_done)
+        self._qsettings.setValue(GEOMETRY_KEY, settings.window_geometry)
         for attr, key in SOUND_KEYS.items():
             self._qsettings.setValue(key, getattr(settings.sound, attr))
         for attr, key in GOOGLE_KEYS.items():
