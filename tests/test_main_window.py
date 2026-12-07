@@ -4,7 +4,7 @@ from datetime import date, timedelta
 import pytest
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor
-from PySide6.QtWidgets import QMessageBox, QPushButton
+from PySide6.QtWidgets import QMessageBox, QPushButton, QStyle, QStyleOptionViewItem
 
 from pomodoro.core.google_merge import RemoteList, RemoteTask
 from pomodoro.core.settings import TimerSettings
@@ -83,22 +83,24 @@ def test_add_and_remove_rebuild_list(window, manager):
 
 
 def test_deleting_every_timer_shows_empty_state(window, manager):
+    window.open_timer("b")
     manager.remove("a")
     assert window._delete_button.isEnabled()
     manager.remove("b")
     assert window.selected_id() is None
-    assert window._stack.currentWidget() is window._empty
+    assert not window.is_timer_open()
+    assert window._list_stack.currentWidget() is window._empty
     assert window.view._timer is None
     for button in (window._edit_button, window._duplicate_button, window._delete_button):
         assert not button.isEnabled()
 
 
-def test_adding_after_empty_shows_the_new_timer(qtbot, window, manager):
+def test_adding_after_empty_lists_the_new_timer(qtbot, window, manager):
     manager.remove("a")
     manager.remove("b")
     manager.add(TimerSettings(id="c", name="Charlie"))
     assert window.selected_id() == "c"
-    assert window._stack.currentWidget() is window.view
+    assert window._list_stack.currentWidget() is window._splitter
     assert window.view._timer is manager.timer("c")
     assert window._delete_button.isEnabled()
 
@@ -107,17 +109,141 @@ def test_empty_window(qtbot):
     win = MainWindow(TimerManager())
     qtbot.addWidget(win)
     assert win.selected_id() is None
-    assert win._stack.currentWidget() is win._empty
+    assert win._list_stack.currentWidget() is win._empty
     with qtbot.waitSignal(win.add_requested):
-        win._empty_add_button.click()
+        win._add_button.click()
 
 
-def test_empty_state_settings_button(qtbot):
+def test_signing_in_replaces_empty_card_with_lists(qtbot):
     win = MainWindow(TimerManager())
     qtbot.addWidget(win)
-    gear = next(b for b in win._empty.findChildren(QPushButton) if b.text() == "⚙")
+    win.set_google_enabled(True)
+    assert win._list_stack.currentWidget() is win._splitter
+    win.set_google_enabled(False)
+    assert win._list_stack.currentWidget() is win._empty
+
+
+def test_list_settings_button(qtbot):
+    win = MainWindow(TimerManager())
+    qtbot.addWidget(win)
+    gear = next(b for b in win._list_page.findChildren(QPushButton) if b.text() == "⚙")
     with qtbot.waitSignal(win.settings_requested):
         gear.click()
+
+
+# Navigating between the list and a timer's screen
+
+
+def test_starts_on_the_list(window):
+    assert window._pages.currentWidget() is window._list_page
+    assert not window.is_timer_open()
+    assert window.selected_id() == "b"  # still highlighted, just not opened
+
+
+def test_clicking_a_timer_opens_it(qtbot, window, manager):
+    with qtbot.waitSignal(window.selection_changed) as blocker:
+        window._tree.itemClicked.emit(window._items["a"], 0)
+    assert blocker.args == ["a"]
+    assert window.is_timer_open()
+    assert window.view._timer is manager.timer("a")
+    assert window.view._name_label.text() == "Alpha"
+
+
+def test_enter_opens_the_timer(window):
+    window._tree.itemActivated.emit(window._items["a"], 0)
+    assert window.is_timer_open()
+    assert window.selected_id() == "a"
+
+
+def _click_row(qtbot, window, timer_id, *, on_tick_box=False):
+    """A real mouse click on a timer's row: on its tick box, or in the middle of the row."""
+    tree = window._tree
+    item = window._items[timer_id]
+    rect = tree.visualItemRect(item)
+    pos = rect.center()
+    if on_tick_box:
+        option = QStyleOptionViewItem()
+        tree.initViewItemOption(option)
+        option.rect = rect
+        tree.itemDelegate().initStyleOption(option, tree.indexFromItem(item))
+        indicator = QStyle.SubElement.SE_ItemViewItemCheckIndicator
+        pos = tree.style().subElementRect(indicator, option, tree).center()
+    qtbot.mouseClick(tree.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+
+
+@pytest.fixture
+def shown(qtbot, window):
+    window.resize(400, 560)
+    window.show()
+    qtbot.waitExposed(window)
+    return window
+
+
+def test_mouse_click_on_row_opens_timer(qtbot, shown):
+    _click_row(qtbot, shown, "a")
+    assert shown.is_timer_open()
+    assert shown.selected_id() == "a"
+
+
+def test_mouse_click_on_tick_box_does_not_open_timer(qtbot, shown):
+    with qtbot.waitSignal(shown.done_changed) as blocker:
+        _click_row(qtbot, shown, "a", on_tick_box=True)
+    assert blocker.args == ["a", True]
+    assert not shown.is_timer_open()
+
+
+def test_running_timer_opens_on_click(qtbot, shown, manager):
+    manager.timer("a").start()
+    manager.timer("a").tick.emit(59)  # a tick rewrites the row's text (itemChanged) ...
+    qtbot.wait(1)  # ... in an earlier pass of the event loop than the click
+    _click_row(qtbot, shown, "a")
+    assert shown.is_timer_open()
+    manager.timer("a").pause()
+
+
+def test_back_button_and_escape_return_to_the_list(qtbot, window):
+    window.open_timer("a")
+    window._back_button.click()
+    assert not window.is_timer_open()
+    assert window.selected_id() == "a"
+
+    window.open_timer("a")
+    qtbot.keyClick(window._edit_button, Qt.Key.Key_Escape)  # unhandled there, reaches the window
+    assert not window.is_timer_open()
+
+
+def test_removing_the_open_timer_returns_to_the_list(window, manager):
+    window.open_timer("a")
+    manager.remove("a")
+    assert not window.is_timer_open()
+    assert window.selected_id() == "b"
+
+
+def test_opening_an_unknown_timer_does_nothing(window):
+    window.open_timer("nope")
+    assert not window.is_timer_open()
+    assert window.selected_id() == "b"
+
+
+def test_timer_page_header_acts_on_the_open_timer(qtbot, window, monkeypatch):
+    window.open_timer("a")
+    with qtbot.waitSignal(window.edit_requested) as blocker:
+        window._edit_button.click()
+    assert blocker.args == ["a"]
+    with qtbot.waitSignal(window.duplicate_requested) as blocker:
+        window._duplicate_button.click()
+    assert blocker.args == ["a"]
+    monkeypatch.setattr(window, "_confirm_delete", lambda _settings: True)
+    with qtbot.waitSignal(window.delete_requested) as blocker:
+        window._delete_button.click()
+    assert blocker.args == ["a"]
+
+
+def test_menu_open_action(window):
+    menu = window._build_context_menu(window._items["a"])
+    _trigger(menu, "Open")
+    assert window.is_timer_open()
+    assert window.selected_id() == "a"
 
 
 def test_delete_asks_for_confirmation(qtbot, window, monkeypatch):
@@ -148,10 +274,9 @@ def test_edit_button_emits_selected_id(qtbot, window):
     assert blocker.args == ["b"]
 
 
-def test_double_click_edits_that_timer(qtbot, window):
-    with qtbot.waitSignal(window.edit_requested) as blocker:
+def test_double_click_no_longer_edits(qtbot, window):
+    with qtbot.assertNotEmitted(window.edit_requested):
         window._tree.itemDoubleClicked.emit(window._tree.topLevelItem(0), 0)
-    assert blocker.args == ["a"]
 
 
 @pytest.fixture
@@ -293,6 +418,7 @@ def test_timer_menu_lists_groups_and_selects_timer(grouped):
     menu = window._build_context_menu(_timer_item(window, "a"))
     assert window.selected_id() == "a"
     assert _actions(menu) == [
+        "Open",
         "Edit…",
         "Duplicate",
         "Move to group/Study",
@@ -513,7 +639,7 @@ def test_google_timer_menu(qtbot, with_google):
     window, _ = with_google
     menu = window._build_context_menu(_timer_item(window, "g2"))
     assert window.selected_id() == "g2"
-    assert _actions(menu) == ["Edit…", "Mark complete", "Delete…"]
+    assert _actions(menu) == ["Open", "Edit…", "Mark complete", "Delete…"]
     with qtbot.waitSignal(window.complete_requested) as blocker:
         _trigger(menu, "Mark complete")
     assert blocker.args == ["g2"]
@@ -659,8 +785,8 @@ def test_clicking_a_completed_task_keeps_the_selection(qtbot, with_google):
     done = window._headers[("google", "L2")].child(1)
     window._google_tree.setCurrentItem(done)
     window._on_item_clicked(done, 0)
-    with qtbot.assertNotEmitted(window.edit_requested):
-        window._on_item_double_clicked(done, 0)
+    window._on_item_activated(done, 0)
+    assert not window.is_timer_open()
     assert window.selected_id() == "g1"
     assert window._headers[("google", "L2")].isExpanded()
 
@@ -689,17 +815,6 @@ def test_show_completed_button_and_menu(qtbot, with_google):
     with qtbot.assertNotEmitted(window.show_completed_changed):
         window.set_show_completed(True)
     assert window._show_completed_button.isChecked()
-
-
-def test_sidebar_can_be_resized(qtbot, window):
-    window.resize(900, 500)
-    window.show()
-    qtbot.waitExposed(window)
-    sidebar_width = window._main_splitter.sizes()[0]
-    window._main_splitter.setSizes([400, 400])
-    assert window._main_splitter.sizes()[0] > sidebar_width
-    window._main_splitter.setSizes([10, 800])  # can't shrink below the minimum
-    assert window._main_splitter.sizes()[0] >= 220
 
 
 def test_ticking_a_google_task_completes_it_once(qtbot, with_google):
@@ -831,3 +946,43 @@ def test_google_task_can_be_deleted_not_duplicated(qtbot, with_google, monkeypat
     asked.clear()
     window._delete_button.click()
     assert asked == [("Delete timer", 'Delete the timer "Beta"?')]
+
+
+def test_backspace_also_returns_to_the_list(qtbot, window):
+    window.open_timer("a")
+    qtbot.keyClick(window._edit_button, Qt.Key.Key_Backspace)
+    assert not window.is_timer_open()
+
+
+def test_mouse_back_button_returns_to_the_list(qtbot, window):
+    window.open_timer("a")
+    qtbot.mouseClick(window._edit_button, Qt.MouseButton.BackButton)
+    assert not window.is_timer_open()
+    assert window.selected_id() == "a"
+
+
+def test_back_keys_do_nothing_on_the_list(qtbot, window):
+    qtbot.keyClick(window._tree, Qt.Key.Key_Backspace)
+    qtbot.mouseClick(window._tree.viewport(), Qt.MouseButton.BackButton)
+    assert not window.is_timer_open()
+
+
+def test_window_geometry_is_restored(qtbot, manager):
+    first = MainWindow(manager)
+    qtbot.addWidget(first)
+    first.resize(450, 610)
+    first.show()
+    qtbot.waitExposed(first)
+    saved = first.saved_geometry()
+
+    second = MainWindow(manager)
+    qtbot.addWidget(second)
+    assert second.restore_saved_geometry(saved)
+    assert second.size() == first.size()
+
+
+@pytest.mark.parametrize("text", ["", "not geometry", "AAAA"])
+def test_unusable_geometry_is_ignored(qtbot, manager, text):
+    win = MainWindow(manager)
+    qtbot.addWidget(win)
+    assert not win.restore_saved_geometry(text)

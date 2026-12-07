@@ -121,7 +121,7 @@ QMenu::separator {{
     background: {TRACK};
     margin: 4px 8px;
 }}
-QPushButton#sidebarButton {{
+QPushButton#compactButton {{
     padding: 6px 10px;
     border-radius: 14px;
 }}

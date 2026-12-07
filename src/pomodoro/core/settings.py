@@ -93,6 +93,7 @@ class AppSettings:
     show_done: bool = False  # list local timers that are ticked off
     sound: SoundSettings = SoundSettings()
     google: GoogleSettings = GoogleSettings()
+    window_geometry: str = ""  # the main window's size and position, as the UI encodes it
     # Google task ID -> that task's own timer settings, kept while its timer is gone.
     task_settings: Mapping[str, TimerSettings] = field(default_factory=dict)
 
