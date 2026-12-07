@@ -22,7 +22,7 @@ from pomodoro.services.google_tasks_client import TOKEN_FILE, GoogleTasksClient
 from pomodoro.services.settings_service import SettingsService
 from pomodoro.services.sound_service import SoundService
 from pomodoro.services.timer_manager import TimerManager
-from pomodoro.ui import theme
+from pomodoro.ui import theme, title_bar
 from pomodoro.ui.main_window import MainWindow
 from pomodoro.ui.new_task_dialog import NewTaskDialog
 from pomodoro.ui.settings_dialog import SettingsDialog
@@ -41,8 +41,15 @@ def _unique_name(name: str, taken: set[str]) -> str:
 
 
 def run() -> int:
+    if sys.platform == "win32":
+        # Its own taskbar entry and icon, instead of being grouped under python.exe.
+        import ctypes
+
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("pomodoro.timer")
     app = QApplication(sys.argv)
     app.setApplicationName("Pomodoro")
+    app.setWindowIcon(theme.app_icon())
+    title_bar.install(app)
     app.setStyleSheet(theme.STYLESHEET)
 
     settings_service = SettingsService()

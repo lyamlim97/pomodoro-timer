@@ -1,4 +1,8 @@
-from PySide6.QtGui import QColor
+from pathlib import Path
+
+from PySide6.QtCore import Qt
+from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 
 from pomodoro.core.phases import Phase
 
@@ -12,6 +16,8 @@ BUTTON_HOVER = "#353b4d"
 OVERDUE = "#ff6b6b"
 DUE_TODAY = "#f5b544"
 DONE = "#3ecf8e"
+
+ICON_PATH = Path(__file__).resolve().parent.parent / "resources" / "icons" / "pomodoro.svg"
 
 PHASE_COLORS = {
     Phase.WORK: QColor("#ff6b5e"),
@@ -132,6 +138,10 @@ QCalendarWidget QWidget {{
     background-color: {CARD};
     alternate-background-color: {CARD};
 }}
+QLabel#appTitle {{
+    font-size: 18px;
+    font-weight: 700;
+}}
 QLabel#sectionLabel {{
     color: {MUTED};
     font-size: 11px;
@@ -198,6 +208,34 @@ QToolTip {{
     border: 1px solid {TRACK};
 }}
 """
+
+
+ICON_GRID = 16  # the SVG's pixel-art grid
+# Sizes Windows asks for at 100-200% display scaling, so Qt never has to smooth-scale one.
+ICON_SIZES = (16, 20, 24, 32, 40, 48, 64, 128, 256)
+
+
+def app_icon() -> QIcon:
+    """The pixel-art tomato, for the window, the taskbar and the list page header.
+
+    Qt's SVG renderer smooths edges and ignores shape-rendering="crispEdges", so the
+    SVG is drawn once at its own 16px grid without antialiasing, then scaled up with
+    nearest-neighbour so the art pixels stay sharp (and square at multiples of 16).
+    """
+    base = QImage(ICON_GRID, ICON_GRID, QImage.Format.Format_ARGB32_Premultiplied)
+    base.fill(Qt.GlobalColor.transparent)
+    painter = QPainter(base)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing, False)
+    QSvgRenderer(str(ICON_PATH)).render(painter)
+    painter.end()
+    icon = QIcon()
+    for size in ICON_SIZES:
+        icon.addPixmap(
+            QPixmap.fromImage(
+                base.scaled(size, size, mode=Qt.TransformationMode.FastTransformation)
+            )
+        )
+    return icon
 
 
 def primary_button_style(color: QColor) -> str:
