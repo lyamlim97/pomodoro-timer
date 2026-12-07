@@ -1,6 +1,6 @@
 from PySide6.QtWidgets import QDialogButtonBox, QPushButton
 
-from pomodoro.core.settings import SoundSettings
+from pomodoro.core.settings import GoogleSettings, SoundSettings
 from pomodoro.ui.settings_dialog import SettingsDialog
 
 
@@ -41,3 +41,19 @@ def test_preview_emits_volume(qtbot):
     with qtbot.waitSignal(dialog.preview_requested) as blocker:
         preview.click()
     assert blocker.args == [55]
+
+
+def test_google_section(qtbot):
+    dialog = SettingsDialog(SoundSettings(), GoogleSettings(sync_interval_min=15))
+    qtbot.addWidget(dialog)
+    assert dialog.google_settings() == GoogleSettings(sync_interval_min=15)
+    assert not dialog._google_button.isEnabled()  # no client secret configured
+
+    dialog.set_google_state(available=True, signed_in=False)
+    with qtbot.waitSignal(dialog.sign_in_requested):
+        dialog._google_button.click()
+
+    dialog.set_google_state(available=True, signed_in=True)
+    assert dialog._google_status.text() == "Signed in"
+    with qtbot.waitSignal(dialog.sign_out_requested):
+        dialog._google_button.click()

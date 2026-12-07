@@ -1,9 +1,13 @@
+from datetime import date, timedelta
+
 import pytest
 
 from pomodoro.core.phases import Durations, Phase
 from pomodoro.services.timer_service import TimerService
-from pomodoro.ui.theme import PHASE_COLORS
-from pomodoro.ui.timer_view import TimerView
+from pomodoro.ui.theme import DUE_TODAY, MUTED, OVERDUE, PHASE_COLORS
+from pomodoro.ui.timer_view import TimerView, due_status, due_text
+
+TODAY = date(2026, 12, 3)
 
 
 @pytest.fixture
@@ -67,3 +71,30 @@ def test_view_without_timer_is_disabled(qtbot, view, timer):
     timer.pause()
     view.set_timer(timer)
     assert view.isEnabled()
+
+
+@pytest.mark.parametrize(
+    ("due", "status", "text"),
+    [
+        (None, None, ""),
+        ("2026-12-01", "overdue", "Overdue · 1 Dec"),
+        ("2026-12-03", "today", "Due today"),
+        ("2026-12-05", None, "Due 5 Dec"),
+        ("not a date", None, "Due not a date"),
+    ],
+)
+def test_due_status_and_text(due, status, text):
+    assert due_status(due, TODAY) == status
+    assert due_text(due, TODAY) == text
+
+
+def test_due_label_colour(view):
+    today = date.today()
+    view.set_due((today - timedelta(days=1)).isoformat())
+    assert OVERDUE in view._due_label.styleSheet()
+    view.set_due(today.isoformat())
+    assert DUE_TODAY in view._due_label.styleSheet()
+    view.set_due((today + timedelta(days=9)).isoformat())
+    assert MUTED in view._due_label.styleSheet()
+    view.set_due(None)
+    assert view._due_label.isHidden()

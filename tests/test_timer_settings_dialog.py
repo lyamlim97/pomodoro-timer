@@ -1,5 +1,6 @@
 from PySide6.QtWidgets import QDialogButtonBox, QPushButton
 
+from pomodoro.core.google_merge import RemoteList
 from pomodoro.core.settings import TimerSettings
 from pomodoro.ui.timer_settings_dialog import TimerSettingsDialog
 
@@ -71,3 +72,68 @@ def test_restore_defaults_keeps_group(qtbot):
     button_box = dialog.findChild(QDialogButtonBox)
     button_box.button(QDialogButtonBox.StandardButton.RestoreDefaults).click()
     assert dialog.settings() == TimerSettings(id="a", name="Gym", group="Health")
+
+
+GOOGLE_TIMER = TimerSettings(
+    id="g",
+    name="Report",
+    google_task_id="t",
+    google_list_id="L1",
+    google_list_title="Work",
+    due="2026-12-05",
+)
+LISTS = (RemoteList("L1", "Work"), RemoteList("L2", "Errands"))
+
+
+def _google_dialog(qtbot, timer=GOOGLE_TIMER):
+    dialog = TimerSettingsDialog(timer, google_lists=LISTS)
+    qtbot.addWidget(dialog)
+    return dialog
+
+
+def test_google_timer_shows_list_and_due_instead_of_group(qtbot):
+    dialog = _google_dialog(qtbot)
+    form = dialog.layout().itemAt(0).layout()
+    assert not form.isRowVisible(dialog._group)
+    assert form.isRowVisible(dialog._list)
+    assert form.isRowVisible(dialog._due)
+    assert dialog._list.currentText() == "Work"
+    assert dialog._due.value() == "2026-12-05"
+    assert not dialog._name.isReadOnly()
+
+
+def test_local_timer_hides_list_and_due(qtbot):
+    dialog = _dialog(qtbot, TimerSettings(group="Work"))
+    form = dialog.layout().itemAt(0).layout()
+    assert form.isRowVisible(dialog._group)
+    assert not form.isRowVisible(dialog._list)
+    assert not form.isRowVisible(dialog._due)
+
+
+def test_google_timer_edits_name_list_and_due(qtbot):
+    dialog = _google_dialog(qtbot)
+    dialog._name.setText("Final report")
+    dialog._list.setCurrentIndex(dialog._list.findData("L2"))
+    dialog._due._enabled.setChecked(False)
+    dialog._work.setValue(45)
+    settings = dialog.settings()
+    assert (settings.name, settings.google_list_id, settings.google_list_title) == (
+        "Final report",
+        "L2",
+        "Errands",
+    )
+    assert settings.due is None
+    assert (settings.group, settings.work_min, settings.google_task_id) == (None, 45, "t")
+
+
+def test_google_timer_blank_name_keeps_title(qtbot):
+    dialog = _google_dialog(qtbot)
+    dialog._name.setText("   ")
+    assert dialog.settings().name == "Report"
+
+
+def test_google_timer_list_missing_from_known_lists_is_still_offered(qtbot):
+    dialog = TimerSettingsDialog(GOOGLE_TIMER)
+    qtbot.addWidget(dialog)
+    assert dialog._list.currentData() == "L1"
+    assert dialog.settings().google_list_id == "L1"

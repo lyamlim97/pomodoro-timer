@@ -1,12 +1,17 @@
 from dataclasses import replace
+from datetime import date, timedelta
 
 import pytest
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QPushButton
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import QMessageBox, QPushButton
 
+from pomodoro.core.google_merge import RemoteList, RemoteTask
 from pomodoro.core.settings import TimerSettings
 from pomodoro.services.timer_manager import TimerManager
 from pomodoro.ui.main_window import ID_ROLE, MainWindow
+from pomodoro.ui.theme import DUE_TODAY, MUTED, OVERDUE
+from pomodoro.ui.timer_view import format_due
 
 
 @pytest.fixture(autouse=True)
@@ -380,7 +385,7 @@ def test_ungrouped_header_and_blank_space_menus(qtbot, grouped):
     window, _ = grouped
     assert _actions(window._build_context_menu(window._headers[None])) == ["Add timer here"]
     menu = window._build_context_menu(None)
-    assert _actions(menu) == ["Add timer"]
+    assert _actions(menu) == ["Add timer", "Show done timers"]
     with qtbot.waitSignal(window.add_requested):
         _trigger(menu, "Add timer")
 
@@ -392,3 +397,437 @@ def test_menu_delete_targets_right_clicked_timer(qtbot, grouped, monkeypatch):
     with qtbot.waitSignal(window.delete_requested) as blocker:
         _trigger(menu, "Delete…")
     assert blocker.args == ["c"]
+
+
+# Google Tasks
+
+FUTURE_DUE = (date.today() + timedelta(days=30)).isoformat()  # never overdue, whenever tests run
+
+
+@pytest.fixture
+def with_google(qtbot):
+    manager = TimerManager(
+        [
+            TimerSettings(id="a", name="Alpha", group="work"),
+            TimerSettings(id="b", name="Beta"),
+            TimerSettings(
+                id="g1",
+                name="Report",
+                google_task_id="t1",
+                google_list_id="L2",
+                google_list_title="Work",
+                due=FUTURE_DUE,
+            ),
+            TimerSettings(
+                id="g2",
+                name="Milk",
+                google_task_id="t2",
+                google_list_id="L1",
+                google_list_title="Errands",
+            ),
+        ]
+    )
+    win = MainWindow(manager, selected_id="g1")
+    qtbot.addWidget(win)
+    return win, manager
+
+
+def _shape(tree):
+    return [
+        (
+            tree.topLevelItem(r).text(0).split("\n")[0],
+            [
+                tree.topLevelItem(r).child(i).text(0).split("\n")[0]
+                for i in range(tree.topLevelItem(r).childCount())
+            ],
+        )
+        for r in range(tree.topLevelItemCount())
+    ]
+
+
+def test_google_timers_get_their_own_panel_split_by_list(with_google):
+    window, _ = with_google
+    assert _shape(window._tree) == [("▾ work (1)", ["Alpha"]), ("▾ Ungrouped (1)", ["Beta"])]
+    assert _shape(window._google_tree) == [
+        ("▾ Errands (1)", ["Milk"]),
+        ("▾ Work (1)", ["Report"]),
+    ]
+
+
+def test_local_list_stays_flat_beside_google_tasks(qtbot):
+    manager = TimerManager(
+        [
+            TimerSettings(id="a", name="Alpha"),
+            TimerSettings(id="g", name="Task", google_task_id="t", google_list_id="L"),
+        ]
+    )
+    win = MainWindow(manager)
+    qtbot.addWidget(win)
+    assert _shape(win._tree) == [("Alpha", [])]
+    assert _shape(win._google_tree) == [("▾ Untitled list (1)", ["Task"])]
+
+
+def test_google_panel_shown_when_signed_in_or_tasks_exist(qtbot, window, with_google):
+    assert window._google_panel.isHidden()
+    window.set_google_enabled(True)
+    assert not window._google_panel.isHidden()
+    google_window, _ = with_google
+    assert not google_window._google_panel.isHidden()
+
+
+def test_selecting_in_one_list_clears_the_other(with_google):
+    window, _ = with_google
+    assert window._google_tree.currentItem() is window._items["g1"]
+    window._tree.setCurrentItem(window._items["a"])
+    assert window.selected_id() == "a"
+    assert window._google_tree.currentItem() is None
+    window._google_tree.setCurrentItem(window._items["g2"])
+    assert window.selected_id() == "g2"
+    assert window._tree.currentItem() is None
+
+
+def test_due_date_in_sidebar_and_view(with_google):
+    window, _ = with_google
+    label = f"Due {format_due(FUTURE_DUE)}"
+    assert window._items["g1"].text(0) == f"Report\n25:00 · Work · {label}"
+    assert window.view._due_label.text() == label
+    window.select("g2")
+    assert window.view._due_label.isHidden()
+
+
+def test_collapsing_google_list_survives_rebuild(with_google):
+    window, manager = with_google
+    window._headers[("google", "L1")].setExpanded(False)
+    manager.add(TimerSettings(id="c", name="Charlie"))
+    assert not window._headers[("google", "L1")].isExpanded()
+    assert window._headers[("google", "L2")].isExpanded()
+
+
+def test_list_rename_rebuilds_header(with_google):
+    window, manager = with_google
+    manager.update(replace(manager.settings("g2"), google_list_title="Shopping"))
+    assert "Shopping (1)" in window._headers[("google", "L1")].text(0)
+
+
+def test_google_timer_menu(qtbot, with_google):
+    window, _ = with_google
+    menu = window._build_context_menu(_timer_item(window, "g2"))
+    assert window.selected_id() == "g2"
+    assert _actions(menu) == ["Edit…", "Mark complete", "Delete…"]
+    with qtbot.waitSignal(window.complete_requested) as blocker:
+        _trigger(menu, "Mark complete")
+    assert blocker.args == ["g2"]
+
+
+def test_google_list_header_and_blank_space_menus(qtbot, with_google):
+    window, _ = with_google
+    header_menu = window._build_context_menu(window._headers[("google", "L2")])
+    assert _actions(header_menu) == [
+        "New task in this list…",
+        "Show completed (last 7 days)",
+        "Refresh Google Tasks",
+    ]
+    with qtbot.waitSignal(window.new_task_requested) as blocker:
+        _trigger(header_menu, "New task in this list…")
+    assert blocker.args == ["L2"]
+
+    blank_menu = window._build_context_menu(None, window._google_tree)
+    assert _actions(blank_menu) == [
+        "New task…",
+        "Show completed (last 7 days)",
+        "Refresh Google Tasks",
+    ]
+    with qtbot.waitSignal(window.new_task_requested) as blocker:
+        _trigger(blank_menu, "New task…")
+    assert blocker.args == [""]
+
+    for menu in (header_menu, blank_menu):
+        with qtbot.waitSignal(window.refresh_requested):
+            _trigger(menu, "Refresh Google Tasks")
+    assert _actions(window._build_context_menu(None, window._tree)) == [
+        "Add timer",
+        "Show done timers",
+    ]
+
+
+def test_new_task_button(qtbot, with_google):
+    window, _ = with_google
+    with qtbot.waitSignal(window.new_task_requested) as blocker:
+        window._new_task_button.click()
+    assert blocker.args == [""]
+
+
+def test_empty_google_lists_get_headings(with_google):
+    window, _ = with_google
+    window.set_google_lists(
+        [RemoteList("L1", "Errands"), RemoteList("L2", "Work"), RemoteList("L3", "Someday")]
+    )
+    assert _shape(window._google_tree) == [
+        ("▾ Errands (1)", ["Milk"]),
+        ("▾ Someday (0)", []),
+        ("▾ Work (1)", ["Report"]),
+    ]
+    menu = window._build_context_menu(window._headers[("google", "L3")])
+    assert "New task in this list…" in _actions(menu)
+
+
+def test_overdue_and_today_colouring(qtbot):
+    today = date.today()
+    manager = TimerManager(
+        [
+            TimerSettings(
+                id="late",
+                name="Late",
+                google_task_id="1",
+                google_list_id="L",
+                due=(today - timedelta(days=3)).isoformat(),
+            ),
+            TimerSettings(
+                id="now", name="Now", google_task_id="2", google_list_id="L", due=today.isoformat()
+            ),
+            TimerSettings(
+                id="later",
+                name="Later",
+                google_task_id="3",
+                google_list_id="L",
+                due=(today + timedelta(days=3)).isoformat(),
+            ),
+        ]
+    )
+    win = MainWindow(manager, selected_id="later")
+    qtbot.addWidget(win)
+    late, now, later = (win._items[i] for i in ("late", "now", "later"))
+    assert "· Overdue · " in late.text(0)
+    assert late.foreground(0).color() == QColor(OVERDUE)
+    assert now.text(0).endswith("· Due today")
+    assert now.foreground(0).color() == QColor(DUE_TODAY)
+    assert "· Due " in later.text(0)
+    assert later.data(0, Qt.ItemDataRole.ForegroundRole) is None
+
+    manager.timer("late").start()  # running: the phase colour wins
+    assert late.foreground(0).color() != QColor(OVERDUE)
+    manager.timer("late").pause()
+    assert late.foreground(0).color() == QColor(OVERDUE)
+
+
+def test_sync_now_button(qtbot, with_google):
+    window, _ = with_google
+    button = next(b for b in window._google_panel.findChildren(QPushButton) if b.text() == "⟳")
+    with qtbot.waitSignal(window.refresh_requested):
+        button.click()
+
+    window.set_syncing(True)
+    assert button.text() == "…"
+    assert not button.isEnabled()
+    window.set_syncing(False)
+    assert button.text() == "⟳"
+    assert button.isEnabled()
+
+
+def test_duplicate_disabled_for_google_timer(with_google):
+    window, _ = with_google
+    assert window._edit_button.isEnabled()
+    assert not window._duplicate_button.isEnabled()
+    assert window._delete_button.isEnabled()
+    window.select("a")
+    assert window._duplicate_button.isEnabled() and window._delete_button.isEnabled()
+
+
+SHIPPED = RemoteTask("t9", "L2", "Work", "Shipped")
+OLD_LIST = RemoteTask("t8", "L7", "Archive", "Filed")
+
+
+def test_completed_tasks_show_struck_through_under_their_list(with_google):
+    window, _ = with_google
+    window.set_completed_tasks([SHIPPED, OLD_LIST])
+    assert _shape(window._google_tree) == [
+        ("▾ Archive (0)", ["Filed"]),
+        ("▾ Errands (1)", ["Milk"]),
+        ("▾ Work (1)", ["Report", "Shipped"]),
+    ]
+    done = window._headers[("google", "L2")].child(1)
+    assert done.font(0).strikeOut()
+    assert done.checkState(0) == Qt.CheckState.Checked
+    assert not done.flags() & Qt.ItemFlag.ItemIsSelectable
+    window.set_completed_tasks([])
+    assert _shape(window._google_tree)[-1] == ("▾ Work (1)", ["Report"])
+
+
+def test_clicking_a_completed_task_keeps_the_selection(qtbot, with_google):
+    window, _ = with_google
+    window.set_completed_tasks([SHIPPED])
+    done = window._headers[("google", "L2")].child(1)
+    window._google_tree.setCurrentItem(done)
+    window._on_item_clicked(done, 0)
+    with qtbot.assertNotEmitted(window.edit_requested):
+        window._on_item_double_clicked(done, 0)
+    assert window.selected_id() == "g1"
+    assert window._headers[("google", "L2")].isExpanded()
+
+
+def test_completed_task_menu_reopens(qtbot, with_google):
+    window, _ = with_google
+    window.set_completed_tasks([SHIPPED])
+    menu = window._build_context_menu(window._headers[("google", "L2")].child(1))
+    assert _actions(menu)[0] == "Mark not complete"
+    with qtbot.waitSignal(window.reopen_requested) as blocker:
+        _trigger(menu, "Mark not complete")
+    assert blocker.args == [SHIPPED]
+
+
+def test_show_completed_button_and_menu(qtbot, with_google):
+    window, _ = with_google
+    with qtbot.waitSignal(window.show_completed_changed) as blocker:
+        window._show_completed_button.click()
+    assert blocker.args == [True]
+    menu = window._build_context_menu(None, window._google_tree)
+    action = next(a for a in menu.actions() if a.text() == "Show completed (last 7 days)")
+    assert action.isChecked()
+    with qtbot.waitSignal(window.show_completed_changed) as blocker:
+        action.trigger()
+    assert blocker.args == [False]
+    with qtbot.assertNotEmitted(window.show_completed_changed):
+        window.set_show_completed(True)
+    assert window._show_completed_button.isChecked()
+
+
+def test_sidebar_can_be_resized(qtbot, window):
+    window.resize(900, 500)
+    window.show()
+    qtbot.waitExposed(window)
+    sidebar_width = window._main_splitter.sizes()[0]
+    window._main_splitter.setSizes([400, 400])
+    assert window._main_splitter.sizes()[0] > sidebar_width
+    window._main_splitter.setSizes([10, 800])  # can't shrink below the minimum
+    assert window._main_splitter.sizes()[0] >= 220
+
+
+def test_ticking_a_google_task_completes_it_once(qtbot, with_google):
+    window, manager = with_google
+    item = window._items["g2"]
+    assert item.checkState(0) == Qt.CheckState.Unchecked
+    with qtbot.waitSignal(window.complete_requested) as blocker:
+        item.setCheckState(0, Qt.CheckState.Checked)
+    assert blocker.args == ["g2"]
+    with qtbot.assertNotEmitted(window.complete_requested):
+        manager.update(replace(manager.settings("g2"), work_min=30))  # text refresh, no re-send
+    manager.add(TimerSettings(id="c", name="Charlie"))  # a rebuild keeps the tick
+    assert window._items["g2"].checkState(0) == Qt.CheckState.Checked
+
+
+def test_reset_task_ticks_after_google_refuses(with_google):
+    window, _ = with_google
+    window.set_completed_tasks([SHIPPED])
+    window._items["g2"].setCheckState(0, Qt.CheckState.Checked)
+    window._headers[("google", "L2")].child(1).setCheckState(0, Qt.CheckState.Unchecked)
+    window.reset_task_ticks()
+    assert window._items["g2"].checkState(0) == Qt.CheckState.Unchecked
+    assert window._headers[("google", "L2")].child(1).checkState(0) == Qt.CheckState.Checked
+
+
+def test_unticking_a_completed_task_reopens_it(qtbot, with_google):
+    window, manager = with_google
+    window.set_completed_tasks([SHIPPED])
+    done = window._headers[("google", "L2")].child(1)
+    with qtbot.waitSignal(window.reopen_requested) as blocker:
+        done.setCheckState(0, Qt.CheckState.Unchecked)
+    assert blocker.args == [SHIPPED]
+
+
+def test_completed_task_shows_ticked_after_its_timer_goes(with_google):
+    window, manager = with_google
+    window._items["g2"].setCheckState(0, Qt.CheckState.Checked)
+    manager.remove("g2")  # Google confirmed
+    window.set_completed_tasks([RemoteTask("t2", "L1", "Errands", "Milk")])
+    assert window._headers[("google", "L1")].child(0).checkState(0) == Qt.CheckState.Checked
+
+
+def test_ticking_a_local_timer_marks_it_done(qtbot, with_google):
+    window, manager = with_google
+    item = window._items["a"]
+    assert item.checkState(0) == Qt.CheckState.Unchecked
+    with qtbot.waitSignal(window.done_changed) as blocker:
+        item.setCheckState(0, Qt.CheckState.Checked)
+    assert blocker.args == ["a", True]
+
+
+def test_done_local_timer_is_struck_through(qtbot, with_google):
+    window, manager = with_google
+    window._show_done_button.setChecked(True)
+    manager.update(replace(manager.settings("a"), done=True))
+    item = window._items["a"]
+    assert item.checkState(0) == Qt.CheckState.Checked
+    assert item.font(0).strikeOut()
+    assert item.foreground(0).color() == QColor(MUTED)
+    with qtbot.waitSignal(window.done_changed) as blocker:
+        item.setCheckState(0, Qt.CheckState.Unchecked)
+    assert blocker.args == ["a", False]
+    manager.update(replace(manager.settings("a"), done=False))
+    assert not window._items["a"].font(0).strikeOut()
+    with qtbot.assertNotEmitted(window.done_changed):
+        manager.update(replace(manager.settings("a"), work_min=30))  # text refresh only
+
+
+def test_done_timers_hidden_until_shown(qtbot, with_google):
+    window, manager = with_google
+    window.select("a")
+    manager.update(replace(manager.settings("a"), done=True))
+    assert "a" not in window._items
+    assert _shape(window._tree) == [("Beta", [])]  # the emptied "work" group goes too
+    assert window.selected_id() != "a"
+
+    with qtbot.waitSignal(window.show_done_changed) as blocker:
+        window._show_done_button.click()
+    assert blocker.args == [True]
+    assert _shape(window._tree) == [("▾ work (1)", ["Alpha"]), ("▾ Ungrouped (1)", ["Beta"])]
+
+    menu = window._build_context_menu(None, window._tree)
+    action = next(a for a in menu.actions() if a.text() == "Show done timers")
+    assert action.isChecked()
+    action.trigger()
+    assert not window.shows_done()
+    assert "a" not in window._items
+
+
+def test_undone_timer_reappears(with_google):
+    window, manager = with_google
+    manager.update(replace(manager.settings("a"), done=True))
+    manager.update(replace(manager.settings("a"), done=False))
+    assert "a" in window._items
+
+
+def test_show_done_from_constructor(qtbot):
+    manager = TimerManager([TimerSettings(id="a", name="Alpha", done=True)])
+    win = MainWindow(manager, "a", show_done=True)
+    qtbot.addWidget(win)
+    assert win.shows_done()
+    assert win.selected_id() == "a"
+
+
+def test_google_task_can_be_deleted_not_duplicated(qtbot, with_google, monkeypatch):
+    window, _ = with_google
+    window.select("g2")
+    assert window._delete_button.isEnabled()
+    assert not window._duplicate_button.isEnabled()
+
+    asked = []
+
+    def question(_parent, title, text):
+        asked.append((title, text))
+        return QMessageBox.StandardButton.Yes
+
+    monkeypatch.setattr(QMessageBox, "question", question)
+    with qtbot.waitSignal(window.delete_requested) as blocker:
+        window._delete_button.click()
+    assert blocker.args == ["g2"]
+    assert asked == [
+        (
+            "Delete task",
+            "Delete the task “Milk” from Google Tasks? This also deletes it in Google.",
+        )
+    ]
+
+    window.select("b")
+    asked.clear()
+    window._delete_button.click()
+    assert asked == [("Delete timer", 'Delete the timer "Beta"?')]
