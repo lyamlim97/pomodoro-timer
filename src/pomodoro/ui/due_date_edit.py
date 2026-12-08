@@ -3,6 +3,8 @@ from datetime import date
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import QCheckBox, QDateEdit, QHBoxLayout, QWidget
 
+from pomodoro.ui.formatting import parse_day
+
 
 class DueDateEdit(QWidget):
     """An optional date: a checkbox turns the due date on, a calendar picks it."""
@@ -22,10 +24,7 @@ class DueDateEdit(QWidget):
         self.set_value(due)
 
     def set_value(self, due: str | None) -> None:
-        try:
-            day = date.fromisoformat(due) if due else None
-        except ValueError:
-            day = None
+        day = parse_day(due)
         self._enabled.setChecked(day is not None)
         self._date.setEnabled(day is not None)
         shown = day or date.today()

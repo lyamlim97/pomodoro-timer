@@ -1,7 +1,6 @@
 from collections.abc import Sequence
 
 from PySide6.QtWidgets import (
-    QComboBox,
     QDialog,
     QDialogButtonBox,
     QFormLayout,
@@ -12,6 +11,7 @@ from PySide6.QtWidgets import (
 
 from pomodoro.core.google_merge import RemoteList
 from pomodoro.ui.due_date_edit import DueDateEdit
+from pomodoro.ui.widgets import dialog_buttons, list_combo
 
 
 class NewTaskDialog(QDialog):
@@ -30,11 +30,7 @@ class NewTaskDialog(QDialog):
 
         self._title = QLineEdit()
         self._title.setPlaceholderText("What needs doing?")
-        self._list = QComboBox()
-        for remote in self._lists:
-            self._list.addItem(remote.title or "Untitled list", remote.list_id)
-        index = self._list.findData(default_list_id)
-        self._list.setCurrentIndex(max(index, 0))
+        self._list = list_combo(self._lists, default_list_id)
         self._due = DueDateEdit()
 
         form = QFormLayout()
@@ -42,11 +38,7 @@ class NewTaskDialog(QDialog):
         form.addRow("List", self._list)
         form.addRow("", self._due)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
+        buttons = dialog_buttons(self)
         self._ok = buttons.button(QDialogButtonBox.StandardButton.Ok)
         self._ok.setText("Create")
         self._title.textChanged.connect(lambda text: self._ok.setEnabled(bool(text.strip())))

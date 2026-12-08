@@ -41,7 +41,3 @@ class PomodoroStateMachine:
                 self._completed_work = 0
             self._phase = Phase.WORK
         return self._phase
-
-    def reset_cycle(self) -> None:
-        self._phase = Phase.WORK
-        self._completed_work = 0

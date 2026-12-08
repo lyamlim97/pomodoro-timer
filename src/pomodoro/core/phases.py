@@ -20,8 +20,10 @@ class Durations:
     sessions_before_long_break: int = 4
 
     def for_phase(self, phase: Phase) -> int:
-        return {
-            Phase.WORK: self.work_s,
-            Phase.SHORT_BREAK: self.short_break_s,
-            Phase.LONG_BREAK: self.long_break_s,
-        }[phase]
+        match phase:
+            case Phase.WORK:
+                return self.work_s
+            case Phase.SHORT_BREAK:
+                return self.short_break_s
+            case Phase.LONG_BREAK:
+                return self.long_break_s

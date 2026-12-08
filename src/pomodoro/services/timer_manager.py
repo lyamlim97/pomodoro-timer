@@ -16,12 +16,7 @@ def durations_for(settings: TimerSettings) -> Durations:
     debug = os.environ.get("POMODORO_DEBUG_SECONDS")
     if debug:
         seconds = int(debug)
-        return Durations(
-            work_s=seconds,
-            short_break_s=seconds,
-            long_break_s=seconds,
-            sessions_before_long_break=durations.sessions_before_long_break,
-        )
+        return replace(durations, work_s=seconds, short_break_s=seconds, long_break_s=seconds)
     return durations
 
 

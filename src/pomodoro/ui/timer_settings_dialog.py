@@ -11,7 +11,6 @@ from PySide6.QtWidgets import (
     QHBoxLayout,
     QLineEdit,
     QPushButton,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -19,13 +18,7 @@ from PySide6.QtWidgets import (
 from pomodoro.core.google_merge import RemoteList
 from pomodoro.core.settings import ALARM_SOUNDS, MINUTES_RANGE, SESSIONS_RANGE, TimerSettings
 from pomodoro.ui.due_date_edit import DueDateEdit
-
-
-def _spin_box(bounds: tuple[int, int], suffix: str = "") -> QSpinBox:
-    spin = QSpinBox()
-    spin.setRange(*bounds)
-    spin.setSuffix(suffix)
-    return spin
+from pomodoro.ui.widgets import dialog_buttons, list_combo, spin_box
 
 
 class TimerSettingsDialog(QDialog):
@@ -51,17 +44,18 @@ class TimerSettingsDialog(QDialog):
         self._group.addItem("")
         self._group.addItems(list(groups))
         self._group.lineEdit().setPlaceholderText("No group: pick one or type a new name")
-        self._list = QComboBox()  # Google timers: the task's list
-        for remote in google_lists:
-            self._list.addItem(remote.title or "Untitled list", remote.list_id)
-        if timer.is_google and self._list.findData(timer.google_list_id) < 0:
-            self._list.addItem(timer.google_list_title or "Untitled list", timer.google_list_id)
-        self._list.setCurrentIndex(max(self._list.findData(timer.google_list_id), 0))
+        self._list = list_combo(  # Google timers: the task's list
+            google_lists,
+            timer.google_list_id,
+            fallback=RemoteList(timer.google_list_id or "", timer.google_list_title or "")
+            if timer.is_google
+            else None,
+        )
         self._due = DueDateEdit(timer.due)
-        self._work = _spin_box(MINUTES_RANGE, " min")
-        self._short_break = _spin_box(MINUTES_RANGE, " min")
-        self._long_break = _spin_box(MINUTES_RANGE, " min")
-        self._sessions = _spin_box(SESSIONS_RANGE)
+        self._work = spin_box(MINUTES_RANGE, " min")
+        self._short_break = spin_box(MINUTES_RANGE, " min")
+        self._long_break = spin_box(MINUTES_RANGE, " min")
+        self._sessions = spin_box(SESSIONS_RANGE)
         self._auto_start_breaks = QCheckBox("Auto-start breaks")
         self._auto_start_work = QCheckBox("Auto-start work sessions")
         self._alarm = QComboBox()
@@ -89,13 +83,7 @@ class TimerSettingsDialog(QDialog):
         form.addRow(self._auto_start_work)
         form.addRow("Alarm sound", alarm_row)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel
-            | QDialogButtonBox.StandardButton.RestoreDefaults
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
+        buttons = dialog_buttons(self, restore_defaults=True)
         restore = buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults)
         restore.setToolTip("Reset this timer's durations and alarm. Keeps its name and list.")
         restore.clicked.connect(self._restore_defaults)

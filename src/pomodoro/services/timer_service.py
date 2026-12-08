@@ -23,16 +23,13 @@ class TimerService(QObject):
         durations: Durations | None = None,
         clock: Callable[[], float] = time.monotonic,
         parent: QObject | None = None,
-        *,
-        auto_start_breaks: bool = False,
-        auto_start_work: bool = False,
     ) -> None:
         super().__init__(parent)
         self._durations = durations or Durations()
         self._clock = clock
         self._machine = PomodoroStateMachine(self._durations.sessions_before_long_break)
-        self._auto_start_breaks = auto_start_breaks
-        self._auto_start_work = auto_start_work
+        self._auto_start_breaks = False
+        self._auto_start_work = False
         self._elapsed_before_run = 0.0
         self._run_started_at: float | None = None
 

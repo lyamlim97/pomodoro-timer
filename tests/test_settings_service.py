@@ -1,13 +1,6 @@
-import pytest
-
 from pomodoro.core.phases import Durations
 from pomodoro.core.settings import AppSettings, GoogleSettings, SoundSettings, TimerSettings
 from pomodoro.services.settings_service import SettingsService
-
-
-@pytest.fixture
-def ini_path(tmp_path):
-    return tmp_path / "settings.ini"
 
 
 def _round_trip(ini_path, settings: AppSettings) -> AppSettings:
@@ -76,7 +69,7 @@ def test_saving_removes_legacy_keys(ini_path):
 
 
 def test_no_timers_round_trip(ini_path):
-    SettingsService(ini_path).save(AppSettings.default())
+    SettingsService(ini_path).save(AppSettings(timers=(TimerSettings(),)))
     empty = AppSettings(sound=SoundSettings(volume=30))
     loaded = _round_trip(ini_path, empty)
     assert loaded.timers == ()

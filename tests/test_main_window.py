@@ -9,14 +9,10 @@ from PySide6.QtWidgets import QLabel, QMessageBox, QPushButton, QStyle, QStyleOp
 from pomodoro.core.google_merge import RemoteList, RemoteTask
 from pomodoro.core.settings import TimerSettings
 from pomodoro.services.timer_manager import TimerManager
-from pomodoro.ui.main_window import ID_ROLE, MainWindow
+from pomodoro.ui.formatting import format_due
+from pomodoro.ui.main_window import MainWindow
 from pomodoro.ui.theme import DUE_TODAY, ICON_GRID, MUTED, OVERDUE
-from pomodoro.ui.timer_view import format_due
-
-
-@pytest.fixture(autouse=True)
-def no_debug_seconds(monkeypatch):
-    monkeypatch.delenv("POMODORO_DEBUG_SECONDS", raising=False)
+from pomodoro.ui.timer_tree import ID_ROLE
 
 
 @pytest.fixture
@@ -27,10 +23,34 @@ def manager(qtbot):
 
 
 @pytest.fixture
-def window(qtbot, manager):
-    win = MainWindow(manager, selected_id="b")
-    qtbot.addWidget(win)
-    return win
+def make_window(qtbot):
+    """Builds a MainWindow that pytest-qt closes after the test."""
+
+    def make(manager=None, *args, **kwargs):
+        win = MainWindow(TimerManager() if manager is None else manager, *args, **kwargs)
+        qtbot.addWidget(win)
+        return win
+
+    return make
+
+
+@pytest.fixture
+def window(make_window, manager):
+    return make_window(manager, selected_id="b")
+
+
+def _shape(tree):
+    """Each top-level row's first line, with its children's first lines."""
+    return [
+        (
+            tree.topLevelItem(r).text(0).split("\n")[0],
+            [
+                tree.topLevelItem(r).child(i).text(0).split("\n")[0]
+                for i in range(tree.topLevelItem(r).childCount())
+            ],
+        )
+        for r in range(tree.topLevelItemCount())
+    ]
 
 
 def _item_texts(window):
@@ -45,15 +65,15 @@ def test_sidebar_lists_timers_with_countdown(window):
 
 def test_initial_selection(window, manager):
     assert window.selected_id() == "b"
-    assert window.view._timer is manager.timer("b")
-    assert window.view._name_label.text() == "Beta"
+    assert window._view._timer is manager.timer("b")
+    assert window._view._name_label.text() == "Beta"
 
 
 def test_selecting_switches_view(qtbot, window, manager):
     with qtbot.waitSignal(window.selection_changed) as blocker:
         window.select("a")
     assert blocker.args == ["a"]
-    assert window.view._timer is manager.timer("a")
+    assert window._view._timer is manager.timer("a")
 
 
 def test_running_timer_is_marked(window, manager):
@@ -68,7 +88,7 @@ def test_running_timer_is_marked(window, manager):
 def test_rename_updates_sidebar_and_view(window, manager):
     manager.update(replace(manager.settings("b"), name="Gamma"))
     assert window._tree.topLevelItem(1).text(0).startswith("Gamma")
-    assert window.view._name_label.text() == "Gamma"
+    assert window._view._name_label.text() == "Gamma"
 
 
 def test_add_and_remove_rebuild_list(window, manager):
@@ -79,16 +99,16 @@ def test_add_and_remove_rebuild_list(window, manager):
     manager.remove("b")
     assert window._tree.topLevelItemCount() == 2
     assert window.selected_id() in ("a", "c")
-    assert window.view._timer is manager.timer(window.selected_id())
+    assert window._view._timer is manager.timer(window.selected_id())
 
 
 def test_app_header_shows_on_the_list_page_only(window):
-    assert window._app_title.text() == "Pomodoro"
-    assert window._app_title.isVisibleTo(window)
+    assert window._list_page.app_title.text() == "Pomodoro"
+    assert window._list_page.app_title.isVisibleTo(window)
     window.open_timer("b")
-    assert not window._app_title.isVisibleTo(window)
+    assert not window._list_page.app_title.isVisibleTo(window)
     window.show_list()
-    assert window._app_title.isVisibleTo(window)
+    assert window._list_page.app_title.isVisibleTo(window)
 
 
 def test_app_header_icon_is_a_whole_multiple_of_the_pixel_grid(window):
@@ -100,47 +120,48 @@ def test_app_header_icon_is_a_whole_multiple_of_the_pixel_grid(window):
 def test_deleting_every_timer_shows_empty_state(window, manager):
     window.open_timer("b")
     manager.remove("a")
-    assert window._delete_button.isEnabled()
+    assert window._timer_page.delete_button.isEnabled()
     manager.remove("b")
     assert window.selected_id() is None
     assert not window.is_timer_open()
-    assert window._list_stack.currentWidget() is window._empty
-    assert window.view._timer is None
-    for button in (window._edit_button, window._duplicate_button, window._delete_button):
+    assert window._list_page.list_stack.currentWidget() is window._list_page.empty
+    assert window._view._timer is None
+    for button in (
+        window._timer_page.edit_button,
+        window._timer_page.duplicate_button,
+        window._timer_page.delete_button,
+    ):
         assert not button.isEnabled()
 
 
-def test_adding_after_empty_lists_the_new_timer(qtbot, window, manager):
+def test_adding_after_empty_lists_the_new_timer(window, manager):
     manager.remove("a")
     manager.remove("b")
     manager.add(TimerSettings(id="c", name="Charlie"))
     assert window.selected_id() == "c"
-    assert window._list_stack.currentWidget() is window._splitter
-    assert window.view._timer is manager.timer("c")
-    assert window._delete_button.isEnabled()
+    assert window._list_page.list_stack.currentWidget() is window._list_page.splitter
+    assert window._view._timer is manager.timer("c")
+    assert window._timer_page.delete_button.isEnabled()
 
 
-def test_empty_window(qtbot):
-    win = MainWindow(TimerManager())
-    qtbot.addWidget(win)
+def test_empty_window(qtbot, make_window):
+    win = make_window()
     assert win.selected_id() is None
-    assert win._list_stack.currentWidget() is win._empty
+    assert win._list_page.list_stack.currentWidget() is win._list_page.empty
     with qtbot.waitSignal(win.add_requested):
-        win._add_button.click()
+        win._list_page.add_button.click()
 
 
-def test_signing_in_replaces_empty_card_with_lists(qtbot):
-    win = MainWindow(TimerManager())
-    qtbot.addWidget(win)
+def test_signing_in_replaces_empty_card_with_lists(make_window):
+    win = make_window()
     win.set_google_enabled(True)
-    assert win._list_stack.currentWidget() is win._splitter
+    assert win._list_page.list_stack.currentWidget() is win._list_page.splitter
     win.set_google_enabled(False)
-    assert win._list_stack.currentWidget() is win._empty
+    assert win._list_page.list_stack.currentWidget() is win._list_page.empty
 
 
-def test_list_settings_button(qtbot):
-    win = MainWindow(TimerManager())
-    qtbot.addWidget(win)
+def test_list_settings_button(qtbot, make_window):
+    win = make_window()
     gear = next(b for b in win._list_page.findChildren(QPushButton) if b.text() == "⚙")
     with qtbot.waitSignal(win.settings_requested):
         gear.click()
@@ -160,8 +181,8 @@ def test_clicking_a_timer_opens_it(qtbot, window, manager):
         window._tree.itemClicked.emit(window._items["a"], 0)
     assert blocker.args == ["a"]
     assert window.is_timer_open()
-    assert window.view._timer is manager.timer("a")
-    assert window.view._name_label.text() == "Alpha"
+    assert window._view._timer is manager.timer("a")
+    assert window._view._name_label.text() == "Alpha"
 
 
 def test_enter_opens_the_timer(window):
@@ -218,12 +239,14 @@ def test_running_timer_opens_on_click(qtbot, shown, manager):
 
 def test_back_button_and_escape_return_to_the_list(qtbot, window):
     window.open_timer("a")
-    window._back_button.click()
+    window._timer_page.back_button.click()
     assert not window.is_timer_open()
     assert window.selected_id() == "a"
 
     window.open_timer("a")
-    qtbot.keyClick(window._edit_button, Qt.Key.Key_Escape)  # unhandled there, reaches the window
+    qtbot.keyClick(
+        window._timer_page.edit_button, Qt.Key.Key_Escape
+    )  # unhandled there, reaches the window
     assert not window.is_timer_open()
 
 
@@ -243,19 +266,19 @@ def test_opening_an_unknown_timer_does_nothing(window):
 def test_timer_page_header_acts_on_the_open_timer(qtbot, window, monkeypatch):
     window.open_timer("a")
     with qtbot.waitSignal(window.edit_requested) as blocker:
-        window._edit_button.click()
+        window._timer_page.edit_button.click()
     assert blocker.args == ["a"]
     with qtbot.waitSignal(window.duplicate_requested) as blocker:
-        window._duplicate_button.click()
+        window._timer_page.duplicate_button.click()
     assert blocker.args == ["a"]
     monkeypatch.setattr(window, "_confirm_delete", lambda _settings: True)
     with qtbot.waitSignal(window.delete_requested) as blocker:
-        window._delete_button.click()
+        window._timer_page.delete_button.click()
     assert blocker.args == ["a"]
 
 
 def test_menu_open_action(window):
-    menu = window._build_context_menu(window._items["a"])
+    menu = window._menus.build(window._items["a"])
     _trigger(menu, "Open")
     assert window.is_timer_open()
     assert window.selected_id() == "a"
@@ -264,10 +287,10 @@ def test_menu_open_action(window):
 def test_delete_asks_for_confirmation(qtbot, window, monkeypatch):
     monkeypatch.setattr(window, "_confirm_delete", lambda _name: False)
     with qtbot.assertNotEmitted(window.delete_requested):
-        window._delete_button.click()
+        window._timer_page.delete_button.click()
     monkeypatch.setattr(window, "_confirm_delete", lambda _name: True)
     with qtbot.waitSignal(window.delete_requested) as blocker:
-        window._delete_button.click()
+        window._timer_page.delete_button.click()
     assert blocker.args == ["b"]
 
 
@@ -276,7 +299,7 @@ def test_settings_button_requests_global_settings(qtbot, window):
         qtbot.waitSignal(window.settings_requested) as blocker,
         qtbot.assertNotEmitted(window.edit_requested),
     ):
-        window.view.settings_requested.emit()
+        window._view.settings_requested.emit()
     assert blocker.args == []
 
 
@@ -285,7 +308,7 @@ def test_edit_button_emits_selected_id(qtbot, window):
         qtbot.waitSignal(window.edit_requested) as blocker,
         qtbot.assertNotEmitted(window.settings_requested),
     ):
-        window._edit_button.click()
+        window._timer_page.edit_button.click()
     assert blocker.args == ["b"]
 
 
@@ -295,7 +318,7 @@ def test_double_click_no_longer_edits(qtbot, window):
 
 
 @pytest.fixture
-def grouped(qtbot):
+def grouped(make_window):
     manager = TimerManager(
         [
             TimerSettings(id="a", name="Alpha", group="work"),
@@ -304,18 +327,8 @@ def grouped(qtbot):
             TimerSettings(id="d", name="Delta", group="work"),
         ]
     )
-    win = MainWindow(manager, selected_id="d")
-    qtbot.addWidget(win)
+    win = make_window(manager, selected_id="d")
     return win, manager
-
-
-def _tree_shape(window):
-    shape = []
-    for row in range(window._tree.topLevelItemCount()):
-        top = window._tree.topLevelItem(row)
-        children = [top.child(i).text(0).split("\n")[0] for i in range(top.childCount())]
-        shape.append((top.text(0).split("\n")[0], children))
-    return shape
 
 
 def test_flat_list_while_no_groups(window):
@@ -327,7 +340,7 @@ def test_flat_list_while_no_groups(window):
 
 def test_timers_are_grouped_sorted_with_ungrouped_last(grouped):
     window, _ = grouped
-    assert _tree_shape(window) == [
+    assert _shape(window._tree) == [
         ("▾ Study (1)", ["Charlie"]),
         ("▾ work (2)", ["Alpha", "Delta"]),
         ("▾ Ungrouped (1)", ["Beta"]),
@@ -356,7 +369,7 @@ def test_collapsing_keeps_selected_timer_shown(grouped):
     window, manager = grouped
     window._tree.topLevelItem(1).setExpanded(False)
     assert window.selected_id() == "d"
-    assert window.view._timer is manager.timer("d")
+    assert window._view._timer is manager.timer("d")
 
 
 def test_collapsed_group_shows_running_marker(grouped):
@@ -373,13 +386,13 @@ def test_collapsed_state_survives_rebuild(grouped):
     window, manager = grouped
     window._tree.topLevelItem(0).setExpanded(False)  # Study
     manager.add(TimerSettings(id="e", name="Echo", group="Study"))
-    assert _tree_shape(window)[0] == ("▸ Study (2)", ["Charlie", "Echo"])
+    assert _shape(window._tree)[0] == ("▸ Study (2)", ["Charlie", "Echo"])
 
 
 def test_changing_group_moves_timer(grouped):
     window, manager = grouped
     manager.update(replace(manager.settings("b"), group="Study"))
-    assert _tree_shape(window) == [
+    assert _shape(window._tree) == [
         ("▾ Study (2)", ["Beta", "Charlie"]),
         ("▾ work (2)", ["Alpha", "Delta"]),
     ]
@@ -430,7 +443,7 @@ def _timer_item(window, timer_id):
 
 def test_timer_menu_lists_groups_and_selects_timer(grouped):
     window, _ = grouped
-    menu = window._build_context_menu(_timer_item(window, "a"))
+    menu = window._menus.build(_timer_item(window, "a"))
     assert window.selected_id() == "a"
     assert _actions(menu) == [
         "Open",
@@ -449,7 +462,7 @@ def test_timer_menu_lists_groups_and_selects_timer(grouped):
 
 def test_move_to_existing_group(qtbot, grouped):
     window, _ = grouped
-    menu = window._build_context_menu(_timer_item(window, "b"))
+    menu = window._menus.build(_timer_item(window, "b"))
     with qtbot.waitSignal(window.move_to_group_requested) as blocker:
         _trigger(menu, "Move to group/Study")
     assert blocker.args == ["b", "Study"]
@@ -457,7 +470,7 @@ def test_move_to_existing_group(qtbot, grouped):
 
 def test_remove_from_group(qtbot, grouped):
     window, _ = grouped
-    menu = window._build_context_menu(_timer_item(window, "a"))
+    menu = window._menus.build(_timer_item(window, "a"))
     with qtbot.waitSignal(window.move_to_group_requested) as blocker:
         _trigger(menu, "Move to group/Remove from group")
     assert blocker.args == ["a", ""]
@@ -465,7 +478,7 @@ def test_remove_from_group(qtbot, grouped):
 
 def test_remove_from_group_disabled_when_ungrouped(grouped):
     window, _ = grouped
-    menu = window._build_context_menu(_timer_item(window, "b"))
+    menu = window._menus.build(_timer_item(window, "b"))
     move = next(a.menu() for a in menu.actions() if a.menu())
     remove = next(a for a in move.actions() if a.text() == "Remove from group")
     assert not remove.isEnabled()
@@ -473,8 +486,8 @@ def test_remove_from_group_disabled_when_ungrouped(grouped):
 
 def test_move_to_new_group(qtbot, grouped, monkeypatch):
     window, _ = grouped
-    monkeypatch.setattr(window, "_ask_group_name", lambda _title, _initial: "Hobby")
-    menu = window._build_context_menu(_timer_item(window, "b"))
+    monkeypatch.setattr(window._menus, "_ask_group_name", lambda _title, _initial: "Hobby")
+    menu = window._menus.build(_timer_item(window, "b"))
     with qtbot.waitSignal(window.move_to_group_requested) as blocker:
         _trigger(menu, "Move to group/New group…")
     assert blocker.args == ["b", "Hobby"]
@@ -482,21 +495,21 @@ def test_move_to_new_group(qtbot, grouped, monkeypatch):
 
 def test_new_group_cancelled(qtbot, grouped, monkeypatch):
     window, _ = grouped
-    monkeypatch.setattr(window, "_ask_group_name", lambda _title, _initial: None)
-    menu = window._build_context_menu(_timer_item(window, "b"))
+    monkeypatch.setattr(window._menus, "_ask_group_name", lambda _title, _initial: None)
+    menu = window._menus.build(_timer_item(window, "b"))
     with qtbot.assertNotEmitted(window.move_to_group_requested):
         _trigger(menu, "Move to group/New group…")
 
 
 def test_flat_list_timer_menu_offers_new_group(window):
-    menu = window._build_context_menu(window._tree.topLevelItem(0))
+    menu = window._menus.build(window._tree.topLevelItem(0))
     assert "Move to group/New group…" in _actions(menu)
 
 
 def test_group_header_menu(qtbot, grouped, monkeypatch):
     window, _ = grouped
     header = window._headers["work"]
-    menu = window._build_context_menu(header)
+    menu = window._menus.build(header)
     assert _actions(menu) == ["Add timer to this group", "Rename group…", "Ungroup"]
     assert window.selected_id() == "d"  # right-clicking a header keeps the selection
 
@@ -508,7 +521,7 @@ def test_group_header_menu(qtbot, grouped, monkeypatch):
         _trigger(menu, "Ungroup")
     assert blocker.args == ["work"]
 
-    monkeypatch.setattr(window, "_ask_group_name", lambda _title, initial: initial.title())
+    monkeypatch.setattr(window._menus, "_ask_group_name", lambda _title, initial: initial.title())
     with qtbot.waitSignal(window.rename_group_requested) as blocker:
         _trigger(menu, "Rename group…")
     assert blocker.args == ["work", "Work"]
@@ -516,16 +529,16 @@ def test_group_header_menu(qtbot, grouped, monkeypatch):
 
 def test_rename_to_same_name_does_nothing(qtbot, grouped, monkeypatch):
     window, _ = grouped
-    monkeypatch.setattr(window, "_ask_group_name", lambda _title, initial: initial)
-    menu = window._build_context_menu(window._headers["work"])
+    monkeypatch.setattr(window._menus, "_ask_group_name", lambda _title, initial: initial)
+    menu = window._menus.build(window._headers["work"])
     with qtbot.assertNotEmitted(window.rename_group_requested):
         _trigger(menu, "Rename group…")
 
 
 def test_ungrouped_header_and_blank_space_menus(qtbot, grouped):
     window, _ = grouped
-    assert _actions(window._build_context_menu(window._headers[None])) == ["Add timer here"]
-    menu = window._build_context_menu(None)
+    assert _actions(window._menus.build(window._headers[None])) == ["Add timer here"]
+    menu = window._menus.build(None)
     assert _actions(menu) == ["Add timer", "Show done timers"]
     with qtbot.waitSignal(window.add_requested):
         _trigger(menu, "Add timer")
@@ -534,7 +547,7 @@ def test_ungrouped_header_and_blank_space_menus(qtbot, grouped):
 def test_menu_delete_targets_right_clicked_timer(qtbot, grouped, monkeypatch):
     window, _ = grouped
     monkeypatch.setattr(window, "_confirm_delete", lambda _name: True)
-    menu = window._build_context_menu(_timer_item(window, "c"))
+    menu = window._menus.build(_timer_item(window, "c"))
     with qtbot.waitSignal(window.delete_requested) as blocker:
         _trigger(menu, "Delete…")
     assert blocker.args == ["c"]
@@ -546,7 +559,7 @@ FUTURE_DUE = (date.today() + timedelta(days=30)).isoformat()  # never overdue, w
 
 
 @pytest.fixture
-def with_google(qtbot):
+def with_google(make_window):
     manager = TimerManager(
         [
             TimerSettings(id="a", name="Alpha", group="work"),
@@ -568,22 +581,8 @@ def with_google(qtbot):
             ),
         ]
     )
-    win = MainWindow(manager, selected_id="g1")
-    qtbot.addWidget(win)
+    win = make_window(manager, selected_id="g1")
     return win, manager
-
-
-def _shape(tree):
-    return [
-        (
-            tree.topLevelItem(r).text(0).split("\n")[0],
-            [
-                tree.topLevelItem(r).child(i).text(0).split("\n")[0]
-                for i in range(tree.topLevelItem(r).childCount())
-            ],
-        )
-        for r in range(tree.topLevelItemCount())
-    ]
 
 
 def test_google_timers_get_their_own_panel_split_by_list(with_google):
@@ -595,25 +594,24 @@ def test_google_timers_get_their_own_panel_split_by_list(with_google):
     ]
 
 
-def test_local_list_stays_flat_beside_google_tasks(qtbot):
+def test_local_list_stays_flat_beside_google_tasks(make_window):
     manager = TimerManager(
         [
             TimerSettings(id="a", name="Alpha"),
             TimerSettings(id="g", name="Task", google_task_id="t", google_list_id="L"),
         ]
     )
-    win = MainWindow(manager)
-    qtbot.addWidget(win)
+    win = make_window(manager)
     assert _shape(win._tree) == [("Alpha", [])]
     assert _shape(win._google_tree) == [("▾ Untitled list (1)", ["Task"])]
 
 
-def test_google_panel_shown_when_signed_in_or_tasks_exist(qtbot, window, with_google):
-    assert window._google_panel.isHidden()
+def test_google_panel_shown_when_signed_in_or_tasks_exist(window, with_google):
+    assert window._list_page.google_panel.isHidden()
     window.set_google_enabled(True)
-    assert not window._google_panel.isHidden()
+    assert not window._list_page.google_panel.isHidden()
     google_window, _ = with_google
-    assert not google_window._google_panel.isHidden()
+    assert not google_window._list_page.google_panel.isHidden()
 
 
 def test_selecting_in_one_list_clears_the_other(with_google):
@@ -631,9 +629,9 @@ def test_due_date_in_sidebar_and_view(with_google):
     window, _ = with_google
     label = f"Due {format_due(FUTURE_DUE)}"
     assert window._items["g1"].text(0) == f"Report\n25:00 · Work · {label}"
-    assert window.view._due_label.text() == label
+    assert window._view._due_label.text() == label
     window.select("g2")
-    assert window.view._due_label.isHidden()
+    assert window._view._due_label.isHidden()
 
 
 def test_collapsing_google_list_survives_rebuild(with_google):
@@ -652,7 +650,7 @@ def test_list_rename_rebuilds_header(with_google):
 
 def test_google_timer_menu(qtbot, with_google):
     window, _ = with_google
-    menu = window._build_context_menu(_timer_item(window, "g2"))
+    menu = window._menus.build(_timer_item(window, "g2"))
     assert window.selected_id() == "g2"
     assert _actions(menu) == ["Open", "Edit…", "Mark complete", "Delete…"]
     with qtbot.waitSignal(window.complete_requested) as blocker:
@@ -662,7 +660,7 @@ def test_google_timer_menu(qtbot, with_google):
 
 def test_google_list_header_and_blank_space_menus(qtbot, with_google):
     window, _ = with_google
-    header_menu = window._build_context_menu(window._headers[("google", "L2")])
+    header_menu = window._menus.build(window._headers[("google", "L2")])
     assert _actions(header_menu) == [
         "New task in this list…",
         "Show completed (last 7 days)",
@@ -672,7 +670,7 @@ def test_google_list_header_and_blank_space_menus(qtbot, with_google):
         _trigger(header_menu, "New task in this list…")
     assert blocker.args == ["L2"]
 
-    blank_menu = window._build_context_menu(None, window._google_tree)
+    blank_menu = window._menus.build(None, window._google_tree)
     assert _actions(blank_menu) == [
         "New task…",
         "Show completed (last 7 days)",
@@ -685,7 +683,7 @@ def test_google_list_header_and_blank_space_menus(qtbot, with_google):
     for menu in (header_menu, blank_menu):
         with qtbot.waitSignal(window.refresh_requested):
             _trigger(menu, "Refresh Google Tasks")
-    assert _actions(window._build_context_menu(None, window._tree)) == [
+    assert _actions(window._menus.build(None, window._tree)) == [
         "Add timer",
         "Show done timers",
     ]
@@ -694,7 +692,7 @@ def test_google_list_header_and_blank_space_menus(qtbot, with_google):
 def test_new_task_button(qtbot, with_google):
     window, _ = with_google
     with qtbot.waitSignal(window.new_task_requested) as blocker:
-        window._new_task_button.click()
+        window._list_page.new_task_button.click()
     assert blocker.args == [""]
 
 
@@ -708,11 +706,11 @@ def test_empty_google_lists_get_headings(with_google):
         ("▾ Someday (0)", []),
         ("▾ Work (1)", ["Report"]),
     ]
-    menu = window._build_context_menu(window._headers[("google", "L3")])
+    menu = window._menus.build(window._headers[("google", "L3")])
     assert "New task in this list…" in _actions(menu)
 
 
-def test_overdue_and_today_colouring(qtbot):
+def test_overdue_and_today_colouring(make_window):
     today = date.today()
     manager = TimerManager(
         [
@@ -735,8 +733,7 @@ def test_overdue_and_today_colouring(qtbot):
             ),
         ]
     )
-    win = MainWindow(manager, selected_id="later")
-    qtbot.addWidget(win)
+    win = make_window(manager, selected_id="later")
     late, now, later = (win._items[i] for i in ("late", "now", "later"))
     assert "· Overdue · " in late.text(0)
     assert late.foreground(0).color() == QColor(OVERDUE)
@@ -753,7 +750,9 @@ def test_overdue_and_today_colouring(qtbot):
 
 def test_sync_now_button(qtbot, with_google):
     window, _ = with_google
-    button = next(b for b in window._google_panel.findChildren(QPushButton) if b.text() == "⟳")
+    button = next(
+        b for b in window._list_page.google_panel.findChildren(QPushButton) if b.text() == "⟳"
+    )
     with qtbot.waitSignal(window.refresh_requested):
         button.click()
 
@@ -767,11 +766,14 @@ def test_sync_now_button(qtbot, with_google):
 
 def test_duplicate_disabled_for_google_timer(with_google):
     window, _ = with_google
-    assert window._edit_button.isEnabled()
-    assert not window._duplicate_button.isEnabled()
-    assert window._delete_button.isEnabled()
+    assert window._timer_page.edit_button.isEnabled()
+    assert not window._timer_page.duplicate_button.isEnabled()
+    assert window._timer_page.delete_button.isEnabled()
     window.select("a")
-    assert window._duplicate_button.isEnabled() and window._delete_button.isEnabled()
+    assert (
+        window._timer_page.duplicate_button.isEnabled()
+        and window._timer_page.delete_button.isEnabled()
+    )
 
 
 SHIPPED = RemoteTask("t9", "L2", "Work", "Shipped")
@@ -794,7 +796,7 @@ def test_completed_tasks_show_struck_through_under_their_list(with_google):
     assert _shape(window._google_tree)[-1] == ("▾ Work (1)", ["Report"])
 
 
-def test_clicking_a_completed_task_keeps_the_selection(qtbot, with_google):
+def test_clicking_a_completed_task_keeps_the_selection(with_google):
     window, _ = with_google
     window.set_completed_tasks([SHIPPED])
     done = window._headers[("google", "L2")].child(1)
@@ -809,7 +811,7 @@ def test_clicking_a_completed_task_keeps_the_selection(qtbot, with_google):
 def test_completed_task_menu_reopens(qtbot, with_google):
     window, _ = with_google
     window.set_completed_tasks([SHIPPED])
-    menu = window._build_context_menu(window._headers[("google", "L2")].child(1))
+    menu = window._menus.build(window._headers[("google", "L2")].child(1))
     assert _actions(menu)[0] == "Mark not complete"
     with qtbot.waitSignal(window.reopen_requested) as blocker:
         _trigger(menu, "Mark not complete")
@@ -819,9 +821,9 @@ def test_completed_task_menu_reopens(qtbot, with_google):
 def test_show_completed_button_and_menu(qtbot, with_google):
     window, _ = with_google
     with qtbot.waitSignal(window.show_completed_changed) as blocker:
-        window._show_completed_button.click()
+        window._list_page.show_completed_button.click()
     assert blocker.args == [True]
-    menu = window._build_context_menu(None, window._google_tree)
+    menu = window._menus.build(None, window._google_tree)
     action = next(a for a in menu.actions() if a.text() == "Show completed (last 7 days)")
     assert action.isChecked()
     with qtbot.waitSignal(window.show_completed_changed) as blocker:
@@ -829,7 +831,7 @@ def test_show_completed_button_and_menu(qtbot, with_google):
     assert blocker.args == [False]
     with qtbot.assertNotEmitted(window.show_completed_changed):
         window.set_show_completed(True)
-    assert window._show_completed_button.isChecked()
+    assert window._list_page.show_completed_button.isChecked()
 
 
 def test_ticking_a_google_task_completes_it_once(qtbot, with_google):
@@ -883,7 +885,7 @@ def test_ticking_a_local_timer_marks_it_done(qtbot, with_google):
 
 def test_done_local_timer_is_struck_through(qtbot, with_google):
     window, manager = with_google
-    window._show_done_button.setChecked(True)
+    window._list_page.show_done_button.setChecked(True)
     manager.update(replace(manager.settings("a"), done=True))
     item = window._items["a"]
     assert item.checkState(0) == Qt.CheckState.Checked
@@ -907,11 +909,11 @@ def test_done_timers_hidden_until_shown(qtbot, with_google):
     assert window.selected_id() != "a"
 
     with qtbot.waitSignal(window.show_done_changed) as blocker:
-        window._show_done_button.click()
+        window._list_page.show_done_button.click()
     assert blocker.args == [True]
     assert _shape(window._tree) == [("▾ work (1)", ["Alpha"]), ("▾ Ungrouped (1)", ["Beta"])]
 
-    menu = window._build_context_menu(None, window._tree)
+    menu = window._menus.build(None, window._tree)
     action = next(a for a in menu.actions() if a.text() == "Show done timers")
     assert action.isChecked()
     action.trigger()
@@ -926,10 +928,9 @@ def test_undone_timer_reappears(with_google):
     assert "a" in window._items
 
 
-def test_show_done_from_constructor(qtbot):
+def test_show_done_from_constructor(make_window):
     manager = TimerManager([TimerSettings(id="a", name="Alpha", done=True)])
-    win = MainWindow(manager, "a", show_done=True)
-    qtbot.addWidget(win)
+    win = make_window(manager, "a", show_done=True)
     assert win.shows_done()
     assert win.selected_id() == "a"
 
@@ -937,8 +938,8 @@ def test_show_done_from_constructor(qtbot):
 def test_google_task_can_be_deleted_not_duplicated(qtbot, with_google, monkeypatch):
     window, _ = with_google
     window.select("g2")
-    assert window._delete_button.isEnabled()
-    assert not window._duplicate_button.isEnabled()
+    assert window._timer_page.delete_button.isEnabled()
+    assert not window._timer_page.duplicate_button.isEnabled()
 
     asked = []
 
@@ -948,7 +949,7 @@ def test_google_task_can_be_deleted_not_duplicated(qtbot, with_google, monkeypat
 
     monkeypatch.setattr(QMessageBox, "question", question)
     with qtbot.waitSignal(window.delete_requested) as blocker:
-        window._delete_button.click()
+        window._timer_page.delete_button.click()
     assert blocker.args == ["g2"]
     assert asked == [
         (
@@ -959,19 +960,19 @@ def test_google_task_can_be_deleted_not_duplicated(qtbot, with_google, monkeypat
 
     window.select("b")
     asked.clear()
-    window._delete_button.click()
+    window._timer_page.delete_button.click()
     assert asked == [("Delete timer", 'Delete the timer "Beta"?')]
 
 
 def test_backspace_also_returns_to_the_list(qtbot, window):
     window.open_timer("a")
-    qtbot.keyClick(window._edit_button, Qt.Key.Key_Backspace)
+    qtbot.keyClick(window._timer_page.edit_button, Qt.Key.Key_Backspace)
     assert not window.is_timer_open()
 
 
 def test_mouse_back_button_returns_to_the_list(qtbot, window):
     window.open_timer("a")
-    qtbot.mouseClick(window._edit_button, Qt.MouseButton.BackButton)
+    qtbot.mouseClick(window._timer_page.edit_button, Qt.MouseButton.BackButton)
     assert not window.is_timer_open()
     assert window.selected_id() == "a"
 
@@ -982,22 +983,19 @@ def test_back_keys_do_nothing_on_the_list(qtbot, window):
     assert not window.is_timer_open()
 
 
-def test_window_geometry_is_restored(qtbot, manager):
-    first = MainWindow(manager)
-    qtbot.addWidget(first)
+def test_window_geometry_is_restored(qtbot, make_window, manager):
+    first = make_window(manager)
     first.resize(450, 610)
     first.show()
     qtbot.waitExposed(first)
     saved = first.saved_geometry()
 
-    second = MainWindow(manager)
-    qtbot.addWidget(second)
+    second = make_window(manager)
     assert second.restore_saved_geometry(saved)
     assert second.size() == first.size()
 
 
 @pytest.mark.parametrize("text", ["", "not geometry", "AAAA"])
-def test_unusable_geometry_is_ignored(qtbot, manager, text):
-    win = MainWindow(manager)
-    qtbot.addWidget(win)
+def test_unusable_geometry_is_ignored(make_window, manager, text):
+    win = make_window(manager)
     assert not win.restore_saved_geometry(text)

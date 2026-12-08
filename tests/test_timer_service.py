@@ -4,26 +4,13 @@ from pomodoro.core.phases import Durations, Phase
 from pomodoro.services.timer_service import TimerService
 
 
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
-
-
-@pytest.fixture
-def clock():
-    return FakeClock()
+def timer_durations():
+    return Durations(work_s=10, short_break_s=3, long_break_s=6, sessions_before_long_break=2)
 
 
 @pytest.fixture
 def timer(qtbot, clock):
-    durations = Durations(work_s=10, short_break_s=3, long_break_s=6, sessions_before_long_break=2)
-    return TimerService(durations, clock=clock)
+    return TimerService(timer_durations(), clock=clock)
 
 
 def test_initial_state(timer):
@@ -156,7 +143,3 @@ def test_configure_shorter_than_elapsed_finishes_phase(timer, clock, qtbot):
     with qtbot.waitSignal(timer.phase_finished, timeout=2000) as blocker:
         pass
     assert blocker.args == [Phase.WORK]
-
-
-def timer_durations():
-    return Durations(work_s=10, short_break_s=3, long_break_s=6, sessions_before_long_break=2)

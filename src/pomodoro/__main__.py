@@ -1,5 +1,3 @@
-import sys
+from pomodoro import main
 
-from pomodoro.app import run
-
-sys.exit(run())
+main()

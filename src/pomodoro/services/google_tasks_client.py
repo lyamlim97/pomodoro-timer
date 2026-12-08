@@ -1,6 +1,8 @@
 import json
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from google.auth.transport.requests import Request
 from google.oauth2.credentials import Credentials
@@ -8,11 +10,10 @@ from google_auth_oauthlib.flow import InstalledAppFlow
 from googleapiclient.discovery import build
 
 from pomodoro.core.google_merge import RemoteList, RemoteTask, SyncResult
+from pomodoro.paths import RESOURCES_DIR
 
 SCOPES = ["https://www.googleapis.com/auth/tasks"]
-CLIENT_SECRET_PATH = (
-    Path(__file__).resolve().parent.parent / "resources" / "google_client_secret.json"
-)
+CLIENT_SECRET_PATH = RESOURCES_DIR / "google_client_secret.json"
 TOKEN_FILE = "google_token.json"
 
 
@@ -126,7 +127,7 @@ class GoogleTasksClient:
             ).execute()
         return _remote_task(item, new_list)
 
-    def _service(self):
+    def _service(self) -> Any:  # googleapiclient builds the Resource's methods at runtime
         return build("tasks", "v1", credentials=self._valid_credentials(), cache_discovery=False)
 
     def _valid_credentials(self) -> Credentials:
@@ -163,7 +164,7 @@ def _due_to_rfc3339(due: str) -> str:
     return f"{due}T00:00:00.000Z"
 
 
-def _paged(method, **kwargs) -> list[dict]:
+def _paged(method: Callable[..., Any], **kwargs: Any) -> list[dict]:
     items: list[dict] = []
     page_token = None
     while True:
