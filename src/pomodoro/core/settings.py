@@ -10,6 +10,17 @@ VOLUME_RANGE = (0, 100)
 SYNC_INTERVAL_RANGE = (0, 240)  # minutes; 0 turns periodic sync off
 ALARM_SOUNDS = ("bell", "chime", "digital")
 DEFAULT_TIMER_NAME = "Pomodoro"
+# A timer's own settings: what Google doesn't know about, and what a task's timer keeps
+# after it is removed (completed, closed elsewhere, signed out) so it can come back with them.
+OWN_FIELDS = (
+    "work_min",
+    "short_break_min",
+    "long_break_min",
+    "sessions_before_long_break",
+    "auto_start_breaks",
+    "auto_start_work",
+    "alarm_sound",
+)
 
 
 def clamp(value: int, bounds: tuple[int, int]) -> int:
@@ -26,13 +37,13 @@ class TimerSettings:
     id: str = field(default_factory=new_timer_id)
     name: str = DEFAULT_TIMER_NAME
     group: str | None = None
-    work_min: int = 25
-    short_break_min: int = 5
-    long_break_min: int = 15
-    sessions_before_long_break: int = 4
+    work_min: int = Durations.work_s // 60
+    short_break_min: int = Durations.short_break_s // 60
+    long_break_min: int = Durations.long_break_s // 60
+    sessions_before_long_break: int = Durations.sessions_before_long_break
     auto_start_breaks: bool = False
     auto_start_work: bool = False
-    alarm_sound: str = "bell"
+    alarm_sound: str = ALARM_SOUNDS[0]
     google_task_id: str | None = None
     google_list_id: str | None = None
     google_list_title: str | None = None
@@ -96,9 +107,3 @@ class AppSettings:
     window_geometry: str = ""  # the main window's size and position, as the UI encodes it
     # Google task ID -> that task's own timer settings, kept while its timer is gone.
     task_settings: Mapping[str, TimerSettings] = field(default_factory=dict)
-
-    @classmethod
-    def default(cls) -> "AppSettings":
-        """First-launch settings: a single default timer."""
-        timer = TimerSettings()
-        return cls(timers=(timer,), selected_id=timer.id)

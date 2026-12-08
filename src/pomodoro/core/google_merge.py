@@ -1,19 +1,8 @@
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 
-from pomodoro.core.settings import TimerSettings, new_timer_id
+from pomodoro.core.settings import OWN_FIELDS, TimerSettings, new_timer_id
 
-# A timer's own settings: what Google doesn't know about, and what a task's timer keeps
-# after it is removed (completed, closed elsewhere, signed out) so it can come back with them.
-OWN_FIELDS = (
-    "work_min",
-    "short_break_min",
-    "long_break_min",
-    "sessions_before_long_break",
-    "auto_start_breaks",
-    "auto_start_work",
-    "alarm_sound",
-)
 MAX_REMEMBERED = 500
 
 # Google task ID -> TimerSettings(id=task ID) carrying only that task's own settings.
@@ -56,10 +45,8 @@ class MergeResult:
 
 def timer_from_task(task: RemoteTask, base: TimerSettings | None = None) -> TimerSettings:
     """The timer for `task`: Google's title, list and due date over `base`'s own settings."""
-    if base is None:
-        base = TimerSettings()
     return replace(
-        base,
+        base or TimerSettings(),
         name=task.title,
         group=None,
         google_task_id=task.task_id,

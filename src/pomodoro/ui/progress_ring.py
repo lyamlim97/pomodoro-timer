@@ -4,16 +4,12 @@ from PySide6.QtWidgets import QWidget
 
 from pomodoro.core.phases import Phase
 from pomodoro.ui import theme
+from pomodoro.ui.formatting import format_mmss
 
 RING_WIDTH = 14
 TRACK_COLOR = QColor(theme.TRACK)
 FULL_CIRCLE = 360 * 16  # Qt angles are in 1/16 degree
 GRADIENT_SEAM_OFFSET_DEG = 12
-
-
-def format_mmss(seconds: int) -> str:
-    minutes, secs = divmod(max(0, seconds), 60)
-    return f"{minutes:02d}:{secs:02d}"
 
 
 class ProgressRing(QWidget):

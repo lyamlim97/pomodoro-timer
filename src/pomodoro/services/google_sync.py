@@ -131,30 +131,20 @@ class GoogleSync(QObject):
         self._run(
             lambda: self._client.complete(list_id, task_id),
             lambda _result: self.completed.emit(timer_id),
-            self.failed.emit,
         )
 
     def delete_task(self, timer_id: str, list_id: str, task_id: str) -> None:
         self._run(
             lambda: self._client.delete(list_id, task_id),
             lambda _result: self.deleted.emit(timer_id),
-            self.failed.emit,
         )
 
     def reopen_task(self, task: RemoteTask) -> None:
         task_list = RemoteList(task.list_id, task.list_title)
-        self._run(
-            lambda: self._client.reopen(task_list, task.task_id),
-            self.task_reopened.emit,
-            self.failed.emit,
-        )
+        self._run(lambda: self._client.reopen(task_list, task.task_id), self.task_reopened.emit)
 
     def create_task(self, task_list: RemoteList, title: str, due: str | None) -> None:
-        self._run(
-            lambda: self._client.create(task_list, title, due),
-            self.task_created.emit,
-            self.failed.emit,
-        )
+        self._run(lambda: self._client.create(task_list, title, due), self.task_created.emit)
 
     def update_task(
         self,
@@ -168,7 +158,6 @@ class GoogleSync(QObject):
         self._run(
             lambda: self._client.update(list_id, task_id, title, due, new_list),
             lambda task: self.task_updated.emit(timer_id, task),
-            self.failed.emit,
         )
 
     def sign_in(self) -> None:
@@ -214,11 +203,12 @@ class GoogleSync(QObject):
         self,
         work: Callable[[], Any],
         on_done: Callable[[Any], None],
-        on_error: Callable[[str], None],
+        on_error: Callable[[str], None] | None = None,
     ) -> None:
+        """Run `work` on the pool; a failure goes to `on_error`, by default `failed`."""
         job_id = self._next_job_id
         self._next_job_id += 1
-        self._handlers[job_id] = (on_done, on_error)
+        self._handlers[job_id] = (on_done, on_error or self.failed.emit)
         self._pool.start(_Job(job_id, work, self._signals))
 
     def _on_job_done(self, job_id: int, result: object) -> None:

@@ -4,8 +4,9 @@ import pytest
 
 from pomodoro.core.phases import Durations, Phase
 from pomodoro.services.timer_service import TimerService
+from pomodoro.ui.formatting import due_status, due_text
 from pomodoro.ui.theme import DUE_TODAY, MUTED, OVERDUE, PHASE_COLORS
-from pomodoro.ui.timer_view import TimerView, due_status, due_text
+from pomodoro.ui.timer_view import TimerView
 
 TODAY = date(2026, 12, 3)
 

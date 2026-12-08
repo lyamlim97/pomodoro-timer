@@ -8,27 +8,6 @@ from pomodoro.services import timer_manager
 from pomodoro.services.timer_manager import TimerManager
 
 
-class FakeClock:
-    def __init__(self) -> None:
-        self.now = 1000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-    def advance(self, seconds: float) -> None:
-        self.now += seconds
-
-
-@pytest.fixture(autouse=True)
-def no_debug_seconds(monkeypatch):
-    monkeypatch.delenv("POMODORO_DEBUG_SECONDS", raising=False)
-
-
-@pytest.fixture
-def clock():
-    return FakeClock()
-
-
 @pytest.fixture
 def manager(qtbot, clock):
     return TimerManager(

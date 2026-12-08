@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton,
     QSlider,
-    QSpinBox,
     QVBoxLayout,
     QWidget,
 )
@@ -19,6 +18,7 @@ from pomodoro.core.settings import (
     GoogleSettings,
     SoundSettings,
 )
+from pomodoro.ui.widgets import dialog_buttons, spin_box
 
 
 class SettingsDialog(QDialog):
@@ -55,9 +55,7 @@ class SettingsDialog(QDialog):
         self._google_status = QLabel()
         self._google_button = QPushButton()
         self._google_button.clicked.connect(self._on_google_button_clicked)
-        self._sync_interval = QSpinBox()
-        self._sync_interval.setRange(*SYNC_INTERVAL_RANGE)
-        self._sync_interval.setSuffix(" min")
+        self._sync_interval = spin_box(SYNC_INTERVAL_RANGE, " min")
         self._sync_interval.setSpecialValueText("Off (manual refresh only)")
         self._sync_interval.setToolTip(
             "How often to fetch new and changed tasks from Google Tasks in the background.\n"
@@ -75,13 +73,7 @@ class SettingsDialog(QDialog):
         form.addRow("Google Tasks", google_row)
         form.addRow("Check Google Tasks every", self._sync_interval)
 
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok
-            | QDialogButtonBox.StandardButton.Cancel
-            | QDialogButtonBox.StandardButton.RestoreDefaults
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
+        buttons = dialog_buttons(self, restore_defaults=True)
         buttons.button(QDialogButtonBox.StandardButton.RestoreDefaults).clicked.connect(
             lambda: self._load(SoundSettings(), GoogleSettings())
         )

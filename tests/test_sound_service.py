@@ -2,7 +2,7 @@ import wave
 
 import pytest
 
-from pomodoro.core.settings import ALARM_SOUNDS
+from pomodoro.core.settings import ALARM_SOUNDS, SoundSettings
 from pomodoro.services import sound_service
 from pomodoro.services.sound_service import SoundService, alarm_path
 
@@ -26,7 +26,7 @@ def sound(qtbot):
 
 
 def test_play_alarm_uses_given_sound_and_configured_volume(sound, played):
-    sound.configure(enabled=True, volume=40)
+    sound.configure(SoundSettings(enabled=True, volume=40))
     sound.play_alarm("chime")
     effect = sound._alarm
     assert played == [effect]
@@ -42,14 +42,15 @@ def test_each_alarm_plays_its_own_sound(sound, played):
 
 
 def test_no_alarm_when_disabled(sound, played):
-    sound.configure(enabled=False, volume=80)
+    sound.configure(SoundSettings(enabled=False, volume=80))
     sound.play_alarm("bell")
     assert played == []
 
 
 def test_preview_plays_even_when_disabled(sound, played):
-    sound.configure(enabled=False, volume=80)
+    sound.configure(SoundSettings(enabled=False, volume=80))
     sound.preview("digital", 30)
     assert played == [sound._preview]
     assert sound._preview.source().toLocalFile().endswith("digital.wav")
-    assert not sound.enabled
+    sound.play_alarm("bell")  # the preview did not turn the alarm on
+    assert played == [sound._preview]

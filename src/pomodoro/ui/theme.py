@@ -1,10 +1,9 @@
-from pathlib import Path
-
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QColor, QIcon, QImage, QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 
 from pomodoro.core.phases import Phase
+from pomodoro.paths import RESOURCES_DIR
 
 BACKGROUND = "#15171e"
 CARD = "#1f2330"
@@ -17,7 +16,7 @@ OVERDUE = "#ff6b6b"
 DUE_TODAY = "#f5b544"
 DONE = "#3ecf8e"
 
-ICON_PATH = Path(__file__).resolve().parent.parent / "resources" / "icons" / "pomodoro.svg"
+ICON_PATH = RESOURCES_DIR / "icons" / "pomodoro.svg"
 
 PHASE_COLORS = {
     Phase.WORK: QColor("#ff6b5e"),
@@ -165,9 +164,6 @@ QSplitter::handle {{
 QSplitter::handle:vertical {{
     height: 12px;
 }}
-QSplitter::handle:horizontal {{
-    width: 16px;
-}}
 QSplitter::handle:hover {{
     background-color: {BUTTON};
     border-radius: 4px;
@@ -186,17 +182,6 @@ QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical,
 QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
     height: 0;
     background: transparent;
-}}
-QGroupBox {{
-    border: 1px solid {TRACK};
-    border-radius: 8px;
-    margin-top: 14px;
-    padding-top: 8px;
-}}
-QGroupBox::title {{
-    subcontrol-origin: margin;
-    left: 10px;
-    color: {MUTED};
 }}
 QComboBox QAbstractItemView {{
     background-color: {CARD};

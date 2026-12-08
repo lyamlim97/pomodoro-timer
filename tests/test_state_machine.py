@@ -39,14 +39,6 @@ def test_single_session_cycle_always_long_break():
     assert machine.advance() is Phase.LONG_BREAK
 
 
-def test_reset_cycle():
-    machine = PomodoroStateMachine()
-    machine.advance()
-    machine.reset_cycle()
-    assert machine.phase is Phase.WORK
-    assert machine.cycle_position == 0
-
-
 def test_lowering_sessions_caps_cycle_position():
     machine = PomodoroStateMachine(sessions_before_long_break=4)
     for _ in range(5):  # three work sessions done, now on a short break

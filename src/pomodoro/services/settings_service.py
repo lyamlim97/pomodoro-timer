@@ -1,10 +1,16 @@
-from dataclasses import fields
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import asdict, fields, replace
 from pathlib import Path
 
 from PySide6.QtCore import QSettings
 
-from pomodoro.core.google_merge import OWN_FIELDS
-from pomodoro.core.settings import AppSettings, GoogleSettings, SoundSettings, TimerSettings
+from pomodoro.core.settings import (
+    OWN_FIELDS,
+    AppSettings,
+    GoogleSettings,
+    SoundSettings,
+    TimerSettings,
+)
 
 ORGANIZATION = "PomodoroTimer"
 APPLICATION = "settings"
@@ -14,21 +20,18 @@ TASK_ID_KEY = "google_task_id"
 SELECTED_KEY = "selected_timer"
 SHOW_DONE_KEY = "show_done_timers"
 GEOMETRY_KEY = "window_geometry"
+# Dataclass attribute -> INI key.
+TIMER_KEYS = {f.name: f.name for f in fields(TimerSettings) if f.name != "id"}
+OWN_KEYS = {name: name for name in OWN_FIELDS}
 SOUND_KEYS = {"enabled": "sound_enabled", "volume": "volume"}
 GOOGLE_KEYS = {
     "sync_interval_min": "google_sync_interval_min",
     "show_completed": "google_show_completed",
 }
 # Single-timer files written before multiple timers existed keep these at the top level.
-LEGACY_TIMER_KEYS = (
-    "work_min",
-    "short_break_min",
-    "long_break_min",
-    "sessions_before_long_break",
-    "auto_start_breaks",
-    "auto_start_work",
-    "alarm_sound",
-)
+LEGACY_TIMER_KEYS = OWN_FIELDS
+
+type Scalar = int | bool | str
 
 
 class SettingsService:
@@ -51,9 +54,10 @@ class SettingsService:
 
     def load(self) -> AppSettings:
         if self._qsettings.contains(f"{TIMERS_ARRAY}/size"):
-            timers = self._load_timers()  # may be empty: the user deleted every timer
+            # May be empty: the user deleted every timer.
+            timers = list(self._read_array(TIMERS_ARRAY, "id", self._read_timer).values())
         else:
-            timers = [self._read_timer(fallback_id=None)]  # first launch or legacy file
+            timers = [self._read_timer(None)]  # first launch or legacy file
 
         selected: str | None = str(self._qsettings.value(SELECTED_KEY, ""))
         if selected not in {t.id for t in timers}:
@@ -62,113 +66,77 @@ class SettingsService:
             timers=tuple(timers),
             selected_id=selected,
             show_done=bool(_coerce(self._qsettings.value(SHOW_DONE_KEY, False), False)),
-            sound=self._load_sound(),
-            google=self._load_google(),
+            sound=SoundSettings(**self._read_values(SoundSettings(), SOUND_KEYS)).clamped(),
+            google=GoogleSettings(**self._read_values(GoogleSettings(), GOOGLE_KEYS)).clamped(),
             window_geometry=str(self._qsettings.value(GEOMETRY_KEY, "")),
-            task_settings=self._load_task_settings(),
+            # Empty in files written before they were kept.
+            task_settings=self._read_array(TASK_SETTINGS_ARRAY, TASK_ID_KEY, self._read_task),
         )
 
     def save(self, settings: AppSettings) -> None:
         for key in LEGACY_TIMER_KEYS:
             self._qsettings.remove(key)
-        self._qsettings.remove(TIMERS_ARRAY)
-        self._qsettings.beginWriteArray(TIMERS_ARRAY, len(settings.timers))
-        for index, timer in enumerate(settings.timers):
-            self._qsettings.setArrayIndex(index)
-            for f in fields(TimerSettings):
-                value = getattr(timer, f.name)
-                self._qsettings.setValue(f.name, "" if value is None else value)
-        self._qsettings.endArray()
-        self._qsettings.setValue(f"{TIMERS_ARRAY}/size", len(settings.timers))
-        self._save_task_settings(settings)
+        self._write_array(TIMERS_ARRAY, [asdict(timer) for timer in settings.timers])
+        self._write_array(
+            TASK_SETTINGS_ARRAY,
+            [
+                {TASK_ID_KEY: task_id} | {name: getattr(own, name) for name in OWN_FIELDS}
+                for task_id, own in settings.task_settings.items()
+            ],
+        )
         self._qsettings.setValue(SELECTED_KEY, settings.selected_id or "")
         self._qsettings.setValue(SHOW_DONE_KEY, settings.show_done)
         self._qsettings.setValue(GEOMETRY_KEY, settings.window_geometry)
-        for attr, key in SOUND_KEYS.items():
-            self._qsettings.setValue(key, getattr(settings.sound, attr))
-        for attr, key in GOOGLE_KEYS.items():
-            self._qsettings.setValue(key, getattr(settings.google, attr))
+        for values, keys in ((settings.sound, SOUND_KEYS), (settings.google, GOOGLE_KEYS)):
+            for attr, key in keys.items():
+                self._qsettings.setValue(key, getattr(values, attr))
         self._qsettings.sync()
 
-    def _load_timers(self) -> list[TimerSettings]:
-        timers: list[TimerSettings] = []
-        seen: set[str] = set()
-        size = self._qsettings.beginReadArray(TIMERS_ARRAY)
+    def _read_timer(self, timer_id: str | None) -> TimerSettings:
+        """Read TimerSettings from the current QSettings group or array entry."""
+        defaults = TimerSettings() if timer_id is None else TimerSettings(id=timer_id)
+        return replace(defaults, **self._read_values(defaults, TIMER_KEYS)).clamped()
+
+    def _read_task(self, task_id: str) -> TimerSettings:
+        """Read a Google task's own timer settings from the current array entry."""
+        return TimerSettings(id=task_id, **self._read_values(TimerSettings(), OWN_KEYS)).clamped()
+
+    def _read_values(self, defaults: object, keys: Mapping[str, str]) -> dict[str, Scalar]:
+        """Each attribute in `keys`, read from its INI key and typed like its default.
+
+        None defaults are stored as "" (clamped() turns "" back into None).
+        """
+        values: dict[str, Scalar] = {}
+        for attr, key in keys.items():
+            default = getattr(defaults, attr)
+            default = "" if default is None else default
+            values[attr] = _coerce(self._qsettings.value(key, default), default)
+        return values
+
+    def _read_array[T](self, name: str, id_key: str, read: Callable[[str], T]) -> dict[str, T]:
+        """Entries of array `name` by id, in order; blank and repeated ids are skipped."""
+        result: dict[str, T] = {}
+        size = self._qsettings.beginReadArray(name)
         for index in range(size):
             self._qsettings.setArrayIndex(index)
-            timer_id = str(self._qsettings.value("id", "")).strip()
-            if not timer_id or timer_id in seen:
-                continue
-            seen.add(timer_id)
-            timers.append(self._read_timer(fallback_id=timer_id))
-        self._qsettings.endArray()
-        return timers
-
-    def _read_timer(self, fallback_id: str | None) -> TimerSettings:
-        """Read TimerSettings fields from the current QSettings group or array entry."""
-        defaults = TimerSettings() if fallback_id is None else TimerSettings(id=fallback_id)
-        values = {}
-        for f in fields(TimerSettings):
-            if f.name == "id":
-                continue
-            default = getattr(defaults, f.name)
-            raw = self._qsettings.value(f.name, "" if default is None else default)
-            values[f.name] = _coerce(raw, "" if default is None else default)
-        return TimerSettings(id=defaults.id, **values).clamped()
-
-    def _save_task_settings(self, settings: AppSettings) -> None:
-        self._qsettings.remove(TASK_SETTINGS_ARRAY)
-        self._qsettings.beginWriteArray(TASK_SETTINGS_ARRAY, len(settings.task_settings))
-        for index, (task_id, own) in enumerate(settings.task_settings.items()):
-            self._qsettings.setArrayIndex(index)
-            self._qsettings.setValue(TASK_ID_KEY, task_id)
-            for name in OWN_FIELDS:
-                self._qsettings.setValue(name, getattr(own, name))
-        self._qsettings.endArray()
-        self._qsettings.setValue(f"{TASK_SETTINGS_ARRAY}/size", len(settings.task_settings))
-
-    def _load_task_settings(self) -> dict[str, TimerSettings]:
-        """Each Google task's own timer settings; empty in files written before they were kept."""
-        defaults = TimerSettings()
-        result: dict[str, TimerSettings] = {}
-        size = self._qsettings.beginReadArray(TASK_SETTINGS_ARRAY)
-        for index in range(size):
-            self._qsettings.setArrayIndex(index)
-            task_id = str(self._qsettings.value(TASK_ID_KEY, "")).strip()
-            if not task_id or task_id in result:
-                continue
-            values = {
-                name: _coerce(
-                    self._qsettings.value(name, getattr(defaults, name)), getattr(defaults, name)
-                )
-                for name in OWN_FIELDS
-            }
-            result[task_id] = TimerSettings(id=task_id, **values).clamped()
+            entry_id = str(self._qsettings.value(id_key, "")).strip()
+            if entry_id and entry_id not in result:
+                result[entry_id] = read(entry_id)
         self._qsettings.endArray()
         return result
 
-    def _load_sound(self) -> SoundSettings:
-        defaults = SoundSettings()
-        values = {
-            attr: _coerce(
-                self._qsettings.value(key, getattr(defaults, attr)), getattr(defaults, attr)
-            )
-            for attr, key in SOUND_KEYS.items()
-        }
-        return SoundSettings(**values).clamped()
-
-    def _load_google(self) -> GoogleSettings:
-        defaults = GoogleSettings()
-        values = {
-            attr: _coerce(
-                self._qsettings.value(key, getattr(defaults, attr)), getattr(defaults, attr)
-            )
-            for attr, key in GOOGLE_KEYS.items()
-        }
-        return GoogleSettings(**values).clamped()
+    def _write_array(self, name: str, rows: Sequence[Mapping[str, object]]) -> None:
+        self._qsettings.remove(name)
+        self._qsettings.beginWriteArray(name, len(rows))
+        for index, row in enumerate(rows):
+            self._qsettings.setArrayIndex(index)
+            for key, value in row.items():
+                self._qsettings.setValue(key, "" if value is None else value)
+        self._qsettings.endArray()
+        self._qsettings.setValue(f"{name}/size", len(rows))
 
 
-def _coerce(raw: object, default: int | bool | str) -> int | bool | str:
+def _coerce(raw: object, default: Scalar) -> Scalar:
     """Convert an INI string back to the default's type, falling back to the default."""
     if isinstance(default, str):
         return str(raw)
